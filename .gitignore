@@ -1,0 +1,6 @@
+.pio/
+output.map
+*.bin
+*.elf
+__pycache__/
+.platformio-core/
