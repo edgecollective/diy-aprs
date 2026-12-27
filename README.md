@@ -27,6 +27,7 @@ dummy load, off the APRS frequency.
 | GPIO2 | Transmit audio out |
 | GPIO5 | PTT, high to transmit, through an NPN transistor |
 | GPIO4 | Test trigger, test build only |
+| GPIO7 | GPS data in, 9600 baud, optional |
 
 Connect these through the circuits in the build guide, not directly to the radio.
 
@@ -46,8 +47,12 @@ For bench testing, use the test build with your own callsign, without an SSID:
 APRS_CALL=YOURCALL pio run -e heltec-v3-test -t upload
 ```
 
+It sends your GPS position if there is a fix. To send a fixed position when there
+is none, add `APRS_POSITION=4200.00N/07100.00W-` with your own coordinates in
+degrees and minutes. With neither, it sends a plain status message.
+
 **The test build transmits** when you hold PRG for 2 seconds or touch GPIO4 to
-GND. Go back to the normal build when you finish testing.
+GND. Position beacons are public and are repeated by digipeaters. Go back to the normal build when you finish testing.
 
 The Heltec starts a Wi-Fi network named `ESP32APRS_Audio`, password
 `aprsthnetwork`. Its settings page is at http://192.168.4.1 (login `admin` /
@@ -56,7 +61,8 @@ The Heltec starts a Wi-Fi network named `ESP32APRS_Audio`, password
 ## Status
 
 Tested on one Heltec V3 with one UV-5R: transmitted packets were decoded by
-gqrx, and the Heltec decoded packets off the air.
+gqrx, and the Heltec decoded packets off the air. A GPS position beacon reached
+aprs.fi through a local digipeater, using a NEO-6M module.
 
 ## Credits and licence
 
@@ -67,6 +73,7 @@ from commit `9a41b72`, modified in December 2026:
 - added a Heltec V3 board, its pins and screen detection
 - made the audio input channel configurable
 - added a receive audio level page and an optional test transmit feature
+- added GPS input on GPIO7 and a test position beacon
 - fixed PRG button handling, and kept the screen always on
 - fixed a file name that broke builds on Linux
 - left out the upstream `doc/` and `image/` folders and editor settings

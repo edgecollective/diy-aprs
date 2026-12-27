@@ -3608,6 +3608,13 @@ void setup()
 
 #ifdef HELTEC_V3
     config.oled_timeout = 0; // Keep the screen on, whatever timeout is saved
+    // GPS (optional): its TX goes to GPIO7, 9600 baud. Nothing is sent to it.
+    config.gnss_enable = true;
+    config.gnss_channel = 2;
+    config.uart1_enable = true;
+    config.uart1_baudrate = 9600;
+    config.uart1_rx_gpio = 7;
+    config.uart1_tx_gpio = -1;
 #endif
 #ifdef TEST_TX_PIN
     pinMode(TEST_TX_PIN, INPUT_PULLUP);
@@ -3848,7 +3855,8 @@ void setup()
     if (config.uart1_enable)
     {
         pinMode(config.uart1_rx_gpio, INPUT_PULLUP); // Set RX pin to INPUT_PULLUP
-        pinMode(config.uart1_tx_gpio, OUTPUT);       // Set TX pin to OUTPUT
+        if (config.uart1_tx_gpio >= 0)
+            pinMode(config.uart1_tx_gpio, OUTPUT); // Set TX pin to OUTPUT
         Serial1.begin(config.uart1_baudrate, SERIAL_8N1, config.uart1_rx_gpio, config.uart1_tx_gpio);
     }
 #if SOC_UART_NUM > 2
@@ -5292,6 +5300,12 @@ void msgBox(String msg)
 }
 #endif
 
+// True if the GPS reported a position in the last 30 seconds
+static bool gpsHasFix()
+{
+    return gps.location.isValid() && gps.location.age() < 30000;
+}
+
 #ifdef HELTEC_V3
 extern int offset; // audio input bias, mV
 extern volatile int rxMeterMin, rxMeterMax;
@@ -5328,7 +5342,7 @@ static void rxMeterDisp()
     display.setCursor(0, 46);
     display.print(verdict);
     display.setCursor(0, 56);
-    display.printf("Decoded %lu", (unsigned long)status.rxCount);
+    display.printf("Decoded %lu GPS:%s", (unsigned long)status.rxCount, gpsHasFix() ? "FIX" : gps.passedChecksum() ? "WAIT" : "NONE");
     display.display();
 #ifdef RX_METER_SERIAL
     Serial0.printf("RXMETER rate=%lu bias=%d lo=%d hi=%d rms=%d decoded=%lu %s\n", (unsigned long)rate, offset, lo, hi, mVrms, (unsigned long)status.rxCount, verdict);
@@ -5339,6 +5353,8 @@ static void rxMeterDisp()
 #ifdef TEST_TX_CALL
 #include "test_packet.h"
 
+static const char *testTxSource = "";
+
 static void testTxScreen(const char *line1, const char *line2, unsigned number)
 {
     display.clearDisplay();
@@ -5346,7 +5362,7 @@ static void testTxScreen(const char *line1, const char *line2, unsigned number)
     display.setTextColor(WHITE);
     display.setTextSize(1);
     display.setCursor(0, 0);
-    display.printf("%s  test %u", TEST_TX_CALL, number);
+    display.printf("%s %u POS:%s", TEST_TX_CALL, number, testTxSource);
     display.setTextSize(2);
     display.setCursor(0, 20);
     display.print(line1);
@@ -5360,9 +5376,26 @@ static void testTxScreen(const char *line1, const char *line2, unsigned number)
 static void sendTestPacket()
 {
     static unsigned number = 0;
-    uint8_t frame[80];
+    uint8_t frame[120];
     number++;
-    uint16_t len = buildTestPacket(frame, TEST_TX_CALL, number);
+    // Use the GPS position if there is a recent fix, otherwise the fixed one
+    char gpsPosition[24];
+#ifdef TEST_TX_POSITION
+    const char *position = sizeof(TEST_TX_POSITION) > 1 ? TEST_TX_POSITION : NULL;
+    const char *source = position ? "FIXED" : "NONE";
+#else
+    const char *position = NULL;
+    const char *source = "NONE";
+#endif
+    if (gpsHasFix())
+    {
+        formatAprsPosition(gpsPosition, sizeof(gpsPosition), gps.location.lat(), gps.location.lng(), '>');
+        position = gpsPosition;
+        source = "GPS";
+    }
+    testTxSource = source;
+    uint16_t len = buildTestPacket(frame, TEST_TX_CALL, position, number);
+    Serial0.printf("Test packet %u: position %s %s\n", number, source, position ? position : "");
 
     i2c_busy = true;
     testTxScreen("HOLD PTT", "NOW", number);
