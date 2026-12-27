@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>diy-aprs: a two-way APRS station from a Baofeng and a Heltec</title>
+<meta name="description" content="An open APRS station made from a Baofeng UV-5R and a Heltec LoRa board, and a plan to connect it to a MeshCore LoRa mesh.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%231d4f9c' stroke-width='4'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23a3246f'/%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Archivo;src:url(docs/fonts/archivo.woff2) format("woff2");font-weight:400 700;font-stretch:75% 115%;font-display:swap}
+/* Blue and magenta come from aeronautical charts. Here blue is always APRS on 2 m, magenta is always LoRa. */
+:root{color-scheme:light dark;--bg:#f5f7f8;--ink:#16222d;--mut:#51606d;--line:#cdd6dc;--panel:#fff;--aprs:#1d4f9c;--lora:#a3246f;--aprs-t:#e3ebf6;--lora-t:#f6e4ee;--shell:#dfe5e9;--key:#f5f7f8}
+@media(prefers-color-scheme:dark){:root{--bg:#10181f;--ink:#e6ecf0;--mut:#9fafbb;--line:#2f3d48;--panel:#18232c;--aprs:#86b2f2;--lora:#ee8bc0;--aprs-t:#1b2f4b;--lora-t:#42203a;--shell:#263440;--key:#18232c}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:1.0625rem/1.6 Archivo,system-ui,sans-serif}
+.wrap{max-width:1160px;margin:0 auto;padding:0 28px}
+a{color:var(--aprs);text-underline-offset:3px;text-decoration-thickness:1px}a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--aprs);outline-offset:3px;border-radius:2px}
+h1,h2,h3{font-stretch:112%;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.3rem,5.4vw,4.1rem);line-height:1.04;font-weight:600;letter-spacing:-.025em;max-width:17ch}
+h2{font-size:clamp(1.75rem,3.4vw,2.5rem);line-height:1.12;font-weight:600;letter-spacing:-.018em;max-width:22ch}
+h3{font-size:1.2rem;line-height:1.3;font-weight:600}
+p{margin:0 0 1em;max-width:64ch;text-wrap:pretty}
+.lead{font-size:1.2rem;line-height:1.55;color:var(--mut);max-width:56ch}
+code,pre{font:0.88em/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+header nav{display:flex;flex-wrap:wrap;gap:4px 26px;padding:22px 0;align-items:baseline}
+header nav b{margin-right:auto;font-stretch:112%;font-size:1.1rem}
+header nav a{color:var(--ink);text-decoration:none;padding:4px 0}header nav a:hover{text-decoration:underline}
+.hero{padding:clamp(40px,8vw,96px) 0 clamp(36px,5vw,60px)}
+.hero .lead{margin:26px 0 30px}
+.go{display:flex;flex-wrap:wrap;gap:12px 26px;align-items:center}
+.btn{background:var(--aprs);color:var(--bg);text-decoration:none;font-weight:600;padding:11px 20px;border-radius:6px}.btn:hover{text-decoration:underline}
+/* signal strips */
+.strips{border-block:1px solid var(--line);background:var(--panel)}
+.strip{display:grid;grid-template-columns:200px 1fr;gap:28px;align-items:center;padding:16px 0}
+.strip+.strip{border-top:1px solid var(--line)}
+.strip p{margin:0;font-size:.94rem;line-height:1.4;color:var(--mut)}.strip b{display:block;font-size:1.05rem}
+.strip svg{display:block;width:100%;height:clamp(76px,10vw,120px)}
+.strip path{fill:none;stroke-width:2.2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.a b{color:var(--aprs)}.a path{stroke:var(--aprs)}.l b{color:var(--lora)}.l path{stroke:var(--lora)}
+@media(prefers-reduced-motion:no-preference){.strip svg{animation:sweep 1.8s cubic-bezier(.3,.1,.2,1) backwards}.l svg{animation-delay:.25s}@keyframes sweep{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}}
+.cap{font-size:.92rem;color:var(--mut);line-height:1.5}
+section{padding:clamp(64px,9vw,112px) 0 0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px 64px;align-items:start}
+.two.c{align-items:center}
+figure{margin:0}figcaption{margin-top:12px;font-size:.92rem;line-height:1.5;color:var(--mut);max-width:62ch}
+/* state labels */
+.st{font-size:.9rem;font-weight:600;color:var(--mut);display:block;margin-top:5px}
+.st::before{content:"";display:inline-block;width:.68em;height:.68em;border-radius:50%;border:2px solid currentColor;margin-right:.5em;vertical-align:-.02em}
+.st.on{color:var(--aprs)}.st.on::before{background:currentColor}
+.st.half::before{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+/* diagrams */
+.dia{overflow-x:auto;margin:44px 0 0}.dia svg{display:block;width:100%;min-width:760px;height:auto}
+svg text{fill:var(--ink);font-family:Archivo,system-ui,sans-serif;font-size:15px}svg .s{fill:var(--mut);font-size:13px}svg .h{font-weight:600;font-size:17px}
+.bx{fill:var(--panel);stroke:var(--mut);stroke-width:1.4}.bx.a{fill:var(--aprs-t);stroke:var(--aprs)}.bx.l{fill:var(--lora-t);stroke:var(--lora)}
+.ln{fill:none;stroke:var(--mut);stroke-width:1.8}.ln.a{stroke:var(--aprs)}.ln.l{stroke:var(--lora)}.ln.d{stroke-dasharray:5 5}
+.hd{fill:var(--mut)}.hd.a{fill:var(--aprs)}.hd.l{fill:var(--lora)}
+.oled{background:#0a0d10;border-radius:10px;padding:22px 24px}.oled svg{display:block;width:100%;height:auto}.oled path{fill:#d8efff}
+.rows{margin:44px 0 0;padding:0;list-style:none;border-top:1px solid var(--line)}
+.rows li{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:8px 64px;padding:24px 0;border-bottom:1px solid var(--line)}
+.rows p:last-child{margin:0}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:11px 20px 11px 0;border-bottom:1px solid var(--line)}th{font-weight:600}thead th{color:var(--mut);font-size:.94rem}td.n{font-variant-numeric:tabular-nums;width:4ch;font-weight:600}
+.scroll{overflow-x:auto}
+pre{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px 18px;overflow-x:auto}
+/* circuits */
+.tabs{display:none;gap:6px;margin:0 0 14px;flex-wrap:wrap}.js .tabs{display:flex}
+.tabs button{font:inherit;font-weight:600;color:var(--ink);background:none;border:1px solid var(--line);border-radius:6px;padding:7px 16px;cursor:pointer}.tabs button:hover{border-color:var(--aprs)}.tabs button[aria-selected=true]{background:var(--aprs-t);border-color:var(--aprs);color:var(--aprs)}
+.sheet{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px;overflow-x:auto}.sheet img{display:block;width:100%;min-width:640px;height:auto}
+.circ figure+figure{margin-top:28px}.js .circ figure+figure{margin-top:0}
+/* message translation */
+.tr{display:grid;grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr);gap:0 18px;align-items:center;margin-top:44px}
+.tr>div{padding:18px 20px;border-radius:8px;overflow-wrap:anywhere;height:100%}.tr p{margin:0 0 6px;font-weight:600}.tr code{display:block}
+.ta{background:var(--aprs-t)}.ta p{color:var(--aprs)}.tl{background:var(--lora-t)}.tl p{color:var(--lora)}.tr svg{width:40px}
+/* phone */
+.phone{width:min(330px,100%);margin:0 auto;background:var(--panel);border:9px solid var(--shell);border-radius:38px;padding:22px 18px 20px;font-size:.95rem;line-height:1.4}
+.phone h4{margin:0 0 14px;font-size:1.12rem;display:flex;justify-content:space-between;align-items:baseline}.phone h4 span{font-weight:400;font-size:.85rem;color:var(--mut)}
+.phone svg{display:block;width:100%;border-radius:10px;background:var(--bg);margin-bottom:12px}
+.hr{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}.hr span{color:var(--mut);white-space:nowrap}
+.ask{background:var(--lora-t);border-radius:12px;padding:13px 14px;margin-top:16px}.ask b{color:var(--lora)}.ask p{margin:3px 0 11px}
+.ask div{display:flex;gap:8px}.ask i{font-style:normal;font-weight:600;padding:6px 12px;border-radius:7px;border:1px solid var(--lora);color:var(--lora)}.ask i:first-child{background:var(--lora);color:var(--bg)}
+/* device */
+.case{fill:var(--shell);stroke:var(--mut);stroke-width:1.4}.scr{fill:var(--panel);stroke:var(--mut)}.key{fill:var(--key);stroke:var(--line)}svg .kt{font-size:12px;text-anchor:middle;fill:var(--mut)}
+.steps{margin:0;padding:0;list-style:none;counter-reset:s}.steps li{counter-increment:s;padding:0 0 22px 46px;position:relative}.steps li::before{content:counter(s);position:absolute;left:0;top:-1px;width:30px;height:30px;border:1.6px solid var(--lora);color:var(--lora);border-radius:50%;text-align:center;line-height:27px;font-weight:600}
+.steps p{margin:4px 0 0}
+footer{margin-top:clamp(72px,10vw,120px);border-top:1px solid var(--line);padding:30px 0 56px;color:var(--mut);font-size:.96rem}
+.mt{margin-top:56px}.sp{margin-top:22px}
+@media(max-width:820px){.wrap{padding:0 20px}.two{grid-template-columns:minmax(0,1fr)}.rows li{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:minmax(0,1fr);gap:8px}.tr{grid-template-columns:minmax(0,1fr);gap:10px}.tr svg{transform:rotate(90deg);margin:0 auto}header nav b{width:100%}}
+@media print{.strip svg{animation:none}section{padding-top:36px}}
+</style>
+</head>
+<body>
+<header class="wrap">
+<nav aria-label="Main"><b>diy-aprs</b><a href="#station">APRS station</a><a href="#lora">LoRa add-on</a><a href="#ideas">Ideas</a><a href="#standalone">Standalone</a><a href="https://github.com/edgecollective/diy-aprs">Source</a></nav>
+<div class="hero">
+<h1>A two-way APRS station from a Baofeng and a Heltec</h1>
+<p class="lead">A cheap handheld does the radio work. A small ESP32 board turns its audio into position reports and messages. The same board has a LoRa radio, so the next step is to pass what it hears to a mesh of phones.</p>
+<div class="go"><a class="btn" href="docs/build-guide.html">Open the build guide</a><a href="#lora">See the LoRa add-on</a></div>
+</div>
+</header>
+
+<div class="strips"><div class="wrap">
+<div class="strip a"><p><b>APRS on 2 m</b>Two audio tones, 1200 and 2200 Hz, sent by an FM radio</p><svg viewBox="0 0 1200 130" preserveAspectRatio="none" role="img" aria-label="Line stepping between two tones, carrying the bits of an APRS packet"><path d="M0 26H124.3L130.3 104H142.5L148.5 26H269.7L275.7 104H287.9L293.9 26H324.3L330.3 104H342.5L348.5 26H360.6L366.6 104H378.8L384.8 26H397.0L403.0 104H433.4L439.4 26H451.5L457.5 104H469.7L475.7 26H487.9L493.9 104H506.1L512.1 26H542.5L548.5 104H578.8L584.8 26H597.0L603.0 104H633.4L639.4 26H651.5L657.5 104H687.9L693.9 26H724.3L730.3 104H778.8L784.8 26H797.0L803.0 104H833.4L839.4 26H869.7L875.7 104H887.9L893.9 26H906.1L912.1 104H924.3L930.3 26H942.5L948.5 104H960.6L966.6 26H997.0L1003.0 104H1015.2L1021.2 26H1033.4L1039.4 104H1051.5L1057.5 26H1069.7L1075.7 104H1087.9L1093.9 26H1106.1L1112.1 104H1142.5L1148.5 26H1160.6L1166.6 104H1178.8L1184.8 26H1200"/></svg></div>
+<div class="strip l"><p><b>LoRa on 915 MHz</b>Chirps that sweep across a 62.5 kHz channel</p><svg viewBox="0 0 1200 130" preserveAspectRatio="none" role="img" aria-label="Repeating diagonal sweeps of a LoRa signal"><path d="M0.0 118.0L44.7 12M44.7 118.0L89.4 12M89.4 118.0L134.1 12M134.1 118.0L178.7 12M178.7 118.0L223.4 12M223.4 118.0L268.1 12M268.1 118.0L312.8 12M312.8 111.4L354.7 12M354.7 118L357.5 111.4M357.5 104.8L396.6 12M396.6 118L402.2 104.8M402.2 12L446.8 118M446.8 12L491.5 118M491.5 12L502.7 38.5M502.7 50.1L518.7 12M518.7 118L547.4 50.1M547.4 86.5L578.8 12M578.8 118L592.1 86.5M592.1 34.4L601.5 12M601.5 118L636.7 34.4M636.7 108.1L677.2 12M677.2 118L681.4 108.1M681.4 103.1L719.8 12M719.8 118L726.1 103.1M726.1 98.1L762.4 12M762.4 118L770.8 98.1M770.8 41.0L783.0 12M783.0 118L815.5 41.0M815.5 106.4L855.3 12M855.3 118L860.2 106.4M860.2 73.3L886.0 12M886.0 118L904.8 73.3M904.8 110.5L946.4 12M946.4 118L949.5 110.5M949.5 99.8L986.5 12M986.5 118L994.2 99.8M994.2 26.1L1000.1 12M1000.1 118L1038.9 26.1M1038.9 29.4L1046.2 12M1046.2 118L1083.6 29.4M1083.6 103.9L1122.3 12M1122.3 118L1128.3 103.9M1128.3 67.5L1151.7 12M1151.7 118L1172.9 67.5M1172.9 99.0L1209.6 12M1209.6 118L1217.6 99.0"/></svg></div>
+</div></div>
+<p class="wrap cap sp">Frequency against time, over the same 55 milliseconds. The upper line is the start of a correctly encoded example packet. The lower one shows the shape of a LoRa signal, with made-up data.</p>
+
+<main class="wrap">
+<section id="station">
+<h2>The APRS station</h2>
+<p class="lead sp">APRS is a shared radio channel where amateur stations send positions, weather and short messages. Nearby digipeaters repeat them, and internet gateways put them on maps such as aprs.fi.</p>
+<div class="dia"><svg viewBox="0 0 1100 224" role="img" aria-label="The UV-5R connects through a small circuit to the Heltec, which connects to a laptop by USB. A GPS module also feeds the Heltec.">
+<rect class="bx a" x="1" y="30" width="190" height="96" rx="8"/><text class="h" x="96" y="72" text-anchor="middle">Baofeng UV-5R</text><text class="s" x="96" y="96" text-anchor="middle">144.390 MHz FM</text>
+<rect class="bx" x="305" y="30" width="190" height="96" rx="8"/><text class="h" x="400" y="72" text-anchor="middle">Interface</text><text class="s" x="400" y="96" text-anchor="middle">resistors, one transistor</text>
+<rect class="bx" x="609" y="30" width="190" height="96" rx="8"/><text class="h" x="704" y="72" text-anchor="middle">Heltec V3</text><text class="s" x="704" y="96" text-anchor="middle">modem and screen</text>
+<rect class="bx" x="909" y="30" width="190" height="96" rx="8"/><text class="h" x="1004" y="72" text-anchor="middle">Laptop, optional</text><text class="s" x="1004" y="96" text-anchor="middle">any KISS program</text>
+<rect class="bx" x="609" y="176" width="190" height="46" rx="8"/><text class="h" x="704" y="205" text-anchor="middle">NEO-6M GPS</text>
+<path class="ln a" d="M191 62H295M495 62H599"/><path class="hd a" d="M305 62l-11-5v10zM609 62l-11-5v10z"/>
+<path class="ln a" d="M305 98H201M609 98H505"/><path class="hd a" d="M191 98l11-5v10zM495 98l11-5v10z"/>
+<text class="s" x="248" y="52" text-anchor="middle">speaker</text><text class="s" x="248" y="118" text-anchor="middle">mic, PTT</text><text class="s" x="552" y="52" text-anchor="middle">receive</text><text class="s" x="552" y="118" text-anchor="middle">transmit</text>
+<path class="ln" d="M809 78H899"/><path class="hd" d="M909 78l-11-5v10zM799 78l11-5v10z"/><text class="s" x="854" y="66" text-anchor="middle">USB</text>
+<path class="ln" d="M704 176V136"/><path class="hd" d="M704 126l-5 11h10z"/>
+</svg></div>
+
+<div class="two c mt">
+<div><h3>Everything on one small screen</h3>
+<p class="sp">The top line is a live audio meter, so you can set the radio's volume by eye. Below it are the last station heard, how long ago, which digipeater repeated it, and what it said.</p>
+<p>The radio keys itself. In the test build, holding a button sends a beacon with the current GPS position.</p></div>
+<figure><div class="oled"><svg viewBox="0 0 128 64" shape-rendering="crispEdges" role="img" aria-label="Screen showing audio OK at 342 millivolts, GPS fix, and a packet from N0CALL-9 via N0DIGI: At the ridge trail, 3 hikers, all well"><path d="M1 0h3v1h-3zM6 0h1v1h-1zM10 0h1v1h-1zM42 0h5v1h-5zM51 0h1v1h-1zM55 0h3v1h-3zM66 0h1v1h-1zM70 0h1v1h-1zM99 0h4v1h-4zM110 0h5v1h-5zM117 0h3v1h-3zM122 0h1v1h-1zM126 0h1v1h-1zM0 1h1v1h-1zM4 1h1v1h-1zM6 1h1v1h-1zM9 1h1v1h-1zM46 1h1v1h-1zM50 1h2v1h-2zM54 1h1v1h-1zM58 1h1v1h-1zM66 1h1v1h-1zM70 1h1v1h-1zM98 1h1v1h-1zM102 1h1v1h-1zM110 1h1v1h-1zM118 1h1v1h-1zM122 1h1v1h-1zM126 1h1v1h-1zM0 2h1v1h-1zM4 2h1v1h-1zM6 2h1v1h-1zM8 2h1v1h-1zM45 2h1v1h-1zM49 2h1v1h-1zM51 2h1v1h-1zM58 2h1v1h-1zM60 2h2v1h-2zM63 2h1v1h-1zM66 2h1v1h-1zM70 2h1v1h-1zM98 2h1v1h-1zM106 2h1v1h-1zM110 2h1v1h-1zM118 2h1v1h-1zM123 2h1v1h-1zM125 2h1v1h-1zM0 3h1v1h-1zM4 3h1v1h-1zM6 3h2v1h-2zM44 3h2v1h-2zM48 3h1v1h-1zM51 3h1v1h-1zM55 3h3v1h-3zM60 3h1v1h-1zM62 3h1v1h-1zM64 3h1v1h-1zM66 3h1v1h-1zM70 3h1v1h-1zM98 3h1v1h-1zM110 3h4v1h-4zM118 3h1v1h-1zM124 3h1v1h-1zM0 4h1v1h-1zM4 4h1v1h-1zM6 4h1v1h-1zM8 4h1v1h-1zM46 4h1v1h-1zM48 4h5v1h-5zM54 4h1v1h-1zM60 4h1v1h-1zM62 4h1v1h-1zM64 4h1v1h-1zM66 4h1v1h-1zM70 4h1v1h-1zM98 4h1v1h-1zM101 4h2v1h-2zM106 4h1v1h-1zM110 4h1v1h-1zM118 4h1v1h-1zM123 4h1v1h-1zM125 4h1v1h-1zM0 5h1v1h-1zM4 5h1v1h-1zM6 5h1v1h-1zM9 5h1v1h-1zM42 5h1v1h-1zM46 5h1v1h-1zM51 5h1v1h-1zM54 5h1v1h-1zM60 5h1v1h-1zM62 5h1v1h-1zM64 5h1v1h-1zM67 5h1v1h-1zM69 5h1v1h-1zM98 5h1v1h-1zM102 5h1v1h-1zM110 5h1v1h-1zM118 5h1v1h-1zM122 5h1v1h-1zM126 5h1v1h-1zM1 6h3v1h-3zM6 6h1v1h-1zM10 6h1v1h-1zM43 6h3v1h-3zM51 6h1v1h-1zM54 6h5v1h-5zM60 6h1v1h-1zM62 6h1v1h-1zM64 6h1v1h-1zM68 6h1v1h-1zM99 6h4v1h-4zM110 6h1v1h-1zM117 6h3v1h-3zM122 6h1v1h-1zM126 6h1v1h-1zM0 9h44v1h-44zM0 10h44v1h-44zM0 11h44v1h-44zM0 14h1v1h-1zM4 14h1v1h-1zM7 14h3v1h-3zM13 14h3v1h-3zM20 14h1v1h-1zM24 14h1v1h-1zM30 14h1v1h-1zM43 14h3v1h-3zM87 14h1v1h-1zM89 14h1v1h-1zM94 14h1v1h-1zM99 14h3v1h-3zM113 14h1v1h-1zM117 14h3v1h-3zM0 15h1v1h-1zM4 15h1v1h-1zM6 15h1v1h-1zM10 15h1v1h-1zM12 15h1v1h-1zM16 15h1v1h-1zM19 15h1v1h-1zM21 15h1v1h-1zM24 15h1v1h-1zM30 15h1v1h-1zM42 15h1v1h-1zM46 15h1v1h-1zM87 15h1v1h-1zM89 15h1v1h-1zM93 15h2v1h-2zM98 15h1v1h-1zM102 15h1v1h-1zM112 15h2v1h-2zM116 15h1v1h-1zM120 15h1v1h-1zM0 16h2v1h-2zM4 16h1v1h-1zM6 16h1v1h-1zM9 16h2v1h-2zM12 16h1v1h-1zM18 16h1v1h-1zM22 16h1v1h-1zM24 16h1v1h-1zM30 16h1v1h-1zM42 16h1v1h-1zM46 16h1v1h-1zM86 16h5v1h-5zM94 16h1v1h-1zM102 16h1v1h-1zM111 16h1v1h-1zM113 16h1v1h-1zM116 16h1v1h-1zM119 16h2v1h-2zM123 16h4v1h-4zM0 17h1v1h-1zM2 17h1v1h-1zM4 17h1v1h-1zM6 17h1v1h-1zM8 17h1v1h-1zM10 17h1v1h-1zM12 17h1v1h-1zM18 17h1v1h-1zM22 17h1v1h-1zM24 17h1v1h-1zM30 17h1v1h-1zM36 17h5v1h-5zM43 17h4v1h-4zM87 17h1v1h-1zM89 17h1v1h-1zM94 17h1v1h-1zM99 17h3v1h-3zM110 17h1v1h-1zM113 17h1v1h-1zM116 17h1v1h-1zM118 17h1v1h-1zM120 17h1v1h-1zM122 17h1v1h-1zM0 18h1v1h-1zM3 18h2v1h-2zM6 18h2v1h-2zM10 18h1v1h-1zM12 18h1v1h-1zM18 18h5v1h-5zM24 18h1v1h-1zM30 18h1v1h-1zM46 18h1v1h-1zM86 18h5v1h-5zM94 18h1v1h-1zM98 18h1v1h-1zM110 18h5v1h-5zM116 18h2v1h-2zM120 18h1v1h-1zM123 18h3v1h-3zM0 19h1v1h-1zM4 19h1v1h-1zM6 19h1v1h-1zM10 19h1v1h-1zM12 19h1v1h-1zM16 19h1v1h-1zM18 19h1v1h-1zM22 19h1v1h-1zM24 19h1v1h-1zM30 19h1v1h-1zM45 19h1v1h-1zM87 19h1v1h-1zM89 19h1v1h-1zM94 19h1v1h-1zM98 19h1v1h-1zM113 19h1v1h-1zM116 19h1v1h-1zM120 19h1v1h-1zM126 19h1v1h-1zM0 20h1v1h-1zM4 20h1v1h-1zM7 20h3v1h-3zM13 20h3v1h-3zM18 20h1v1h-1zM22 20h1v1h-1zM24 20h5v1h-5zM30 20h5v1h-5zM42 20h3v1h-3zM87 20h1v1h-1zM89 20h1v1h-1zM93 20h3v1h-3zM98 20h5v1h-5zM113 20h1v1h-1zM117 20h3v1h-3zM122 20h4v1h-4zM8 23h1v1h-1zM24 23h1v1h-1zM28 23h1v1h-1zM31 23h3v1h-3zM36 23h4v1h-4zM43 23h3v1h-3zM49 23h4v1h-4zM55 23h3v1h-3zM24 24h1v1h-1zM28 24h1v1h-1zM30 24h1v1h-1zM34 24h1v1h-1zM36 24h1v1h-1zM40 24h1v1h-1zM44 24h1v1h-1zM48 24h1v1h-1zM52 24h1v1h-1zM56 24h1v1h-1zM0 25h1v1h-1zM4 25h1v1h-1zM7 25h2v1h-2zM13 25h2v1h-2zM24 25h2v1h-2zM28 25h1v1h-1zM30 25h1v1h-1zM33 25h2v1h-2zM36 25h1v1h-1zM40 25h1v1h-1zM44 25h1v1h-1zM48 25h1v1h-1zM56 25h1v1h-1zM0 26h1v1h-1zM4 26h1v1h-1zM8 26h1v1h-1zM15 26h1v1h-1zM24 26h1v1h-1zM26 26h1v1h-1zM28 26h1v1h-1zM30 26h1v1h-1zM32 26h1v1h-1zM34 26h1v1h-1zM36 26h1v1h-1zM40 26h1v1h-1zM44 26h1v1h-1zM48 26h1v1h-1zM56 26h1v1h-1zM0 27h1v1h-1zM4 27h1v1h-1zM8 27h1v1h-1zM13 27h3v1h-3zM24 27h1v1h-1zM27 27h2v1h-2zM30 27h2v1h-2zM34 27h1v1h-1zM36 27h1v1h-1zM40 27h1v1h-1zM44 27h1v1h-1zM48 27h1v1h-1zM51 27h2v1h-2zM56 27h1v1h-1zM1 28h1v1h-1zM3 28h1v1h-1zM8 28h1v1h-1zM12 28h1v1h-1zM15 28h1v1h-1zM24 28h1v1h-1zM28 28h1v1h-1zM30 28h1v1h-1zM34 28h1v1h-1zM36 28h1v1h-1zM40 28h1v1h-1zM44 28h1v1h-1zM48 28h1v1h-1zM52 28h1v1h-1zM56 28h1v1h-1zM2 29h1v1h-1zM7 29h3v1h-3zM13 29h4v1h-4zM24 29h1v1h-1zM28 29h1v1h-1zM31 29h3v1h-3zM36 29h4v1h-4zM43 29h3v1h-3zM49 29h4v1h-4zM55 29h3v1h-3zM2 32h1v1h-1zM8 32h1v1h-1zM20 32h1v1h-1zM24 32h1v1h-1zM50 32h1v1h-1zM58 32h1v1h-1zM80 32h1v1h-1zM98 32h1v1h-1zM103 32h2v1h-2zM120 32h5v1h-5zM1 33h1v1h-1zM3 33h1v1h-1zM8 33h1v1h-1zM20 33h1v1h-1zM24 33h1v1h-1zM58 33h1v1h-1zM80 33h1v1h-1zM104 33h1v1h-1zM124 33h1v1h-1zM0 34h1v1h-1zM4 34h1v1h-1zM6 34h5v1h-5zM18 34h5v1h-5zM24 34h1v1h-1zM26 34h2v1h-2zM31 34h3v1h-3zM42 34h1v1h-1zM44 34h2v1h-2zM49 34h2v1h-2zM55 34h2v1h-2zM58 34h1v1h-1zM61 34h3v1h-3zM67 34h3v1h-3zM78 34h5v1h-5zM84 34h1v1h-1zM86 34h2v1h-2zM91 34h2v1h-2zM97 34h2v1h-2zM104 34h1v1h-1zM123 34h1v1h-1zM0 35h1v1h-1zM4 35h1v1h-1zM8 35h1v1h-1zM20 35h1v1h-1zM24 35h2v1h-2zM28 35h1v1h-1zM30 35h1v1h-1zM34 35h1v1h-1zM42 35h2v1h-2zM46 35h1v1h-1zM50 35h1v1h-1zM54 35h1v1h-1zM57 35h2v1h-2zM60 35h1v1h-1zM63 35h2v1h-2zM66 35h1v1h-1zM70 35h1v1h-1zM80 35h1v1h-1zM84 35h2v1h-2zM88 35h1v1h-1zM93 35h1v1h-1zM98 35h1v1h-1zM104 35h1v1h-1zM122 35h2v1h-2zM0 36h5v1h-5zM8 36h1v1h-1zM20 36h1v1h-1zM24 36h1v1h-1zM28 36h1v1h-1zM30 36h5v1h-5zM42 36h1v1h-1zM50 36h1v1h-1zM54 36h1v1h-1zM58 36h1v1h-1zM60 36h1v1h-1zM63 36h2v1h-2zM66 36h5v1h-5zM80 36h1v1h-1zM84 36h1v1h-1zM91 36h3v1h-3zM98 36h1v1h-1zM104 36h1v1h-1zM110 36h2v1h-2zM124 36h1v1h-1zM0 37h1v1h-1zM4 37h1v1h-1zM8 37h1v1h-1zM10 37h1v1h-1zM20 37h1v1h-1zM22 37h1v1h-1zM24 37h1v1h-1zM28 37h1v1h-1zM30 37h1v1h-1zM42 37h1v1h-1zM50 37h1v1h-1zM54 37h1v1h-1zM57 37h2v1h-2zM61 37h2v1h-2zM64 37h1v1h-1zM66 37h1v1h-1zM80 37h1v1h-1zM82 37h1v1h-1zM84 37h1v1h-1zM90 37h1v1h-1zM93 37h1v1h-1zM98 37h1v1h-1zM104 37h1v1h-1zM110 37h2v1h-2zM120 37h1v1h-1zM124 37h1v1h-1zM0 38h1v1h-1zM4 38h1v1h-1zM9 38h1v1h-1zM21 38h1v1h-1zM24 38h1v1h-1zM28 38h1v1h-1zM31 38h3v1h-3zM42 38h1v1h-1zM49 38h3v1h-3zM55 38h2v1h-2zM58 38h1v1h-1zM64 38h1v1h-1zM67 38h3v1h-3zM81 38h1v1h-1zM84 38h1v1h-1zM91 38h4v1h-4zM97 38h3v1h-3zM103 38h3v1h-3zM110 38h1v1h-1zM121 38h3v1h-3zM61 39h3v1h-3zM109 39h1v1h-1zM0 40h1v1h-1zM8 40h1v1h-1zM12 40h1v1h-1zM55 40h2v1h-2zM61 40h2v1h-2zM85 40h2v1h-2zM91 40h2v1h-2zM0 41h1v1h-1zM12 41h1v1h-1zM56 41h1v1h-1zM62 41h1v1h-1zM86 41h1v1h-1zM92 41h1v1h-1zM0 42h1v1h-1zM2 42h2v1h-2zM7 42h2v1h-2zM12 42h1v1h-1zM15 42h1v1h-1zM19 42h3v1h-3zM24 42h1v1h-1zM26 42h2v1h-2zM31 42h4v1h-4zM49 42h2v1h-2zM56 42h1v1h-1zM62 42h1v1h-1zM72 42h1v1h-1zM76 42h1v1h-1zM79 42h3v1h-3zM86 42h1v1h-1zM92 42h1v1h-1zM0 43h2v1h-2zM4 43h1v1h-1zM8 43h1v1h-1zM12 43h1v1h-1zM14 43h1v1h-1zM18 43h1v1h-1zM22 43h1v1h-1zM24 43h2v1h-2zM28 43h1v1h-1zM30 43h1v1h-1zM51 43h1v1h-1zM56 43h1v1h-1zM62 43h1v1h-1zM72 43h1v1h-1zM76 43h1v1h-1zM78 43h1v1h-1zM82 43h1v1h-1zM86 43h1v1h-1zM92 43h1v1h-1zM0 44h1v1h-1zM4 44h1v1h-1zM8 44h1v1h-1zM12 44h2v1h-2zM18 44h5v1h-5zM24 44h1v1h-1zM31 44h3v1h-3zM38 44h2v1h-2zM49 44h3v1h-3zM56 44h1v1h-1zM62 44h1v1h-1zM72 44h1v1h-1zM74 44h1v1h-1zM76 44h1v1h-1zM78 44h5v1h-5zM86 44h1v1h-1zM92 44h1v1h-1zM0 45h1v1h-1zM4 45h1v1h-1zM8 45h1v1h-1zM12 45h1v1h-1zM14 45h1v1h-1zM18 45h1v1h-1zM24 45h1v1h-1zM34 45h1v1h-1zM38 45h2v1h-2zM48 45h1v1h-1zM51 45h1v1h-1zM56 45h1v1h-1zM62 45h1v1h-1zM72 45h1v1h-1zM74 45h1v1h-1zM76 45h1v1h-1zM78 45h1v1h-1zM86 45h1v1h-1zM92 45h1v1h-1zM0 46h1v1h-1zM4 46h1v1h-1zM7 46h3v1h-3zM12 46h1v1h-1zM15 46h1v1h-1zM19 46h3v1h-3zM24 46h1v1h-1zM30 46h4v1h-4zM38 46h1v1h-1zM49 46h4v1h-4zM55 46h3v1h-3zM61 46h3v1h-3zM73 46h1v1h-1zM75 46h1v1h-1zM79 46h3v1h-3zM85 46h3v1h-3zM91 46h3v1h-3zM37 47h1v1h-1z"/></svg></div><figcaption>The screen layout, drawn pixel for pixel with an example packet.</figcaption></figure>
+</div>
+
+<ul class="rows">
+<li><div><h3>Receive</h3><span class="st on">Works</span></div><p>Packets heard on the UV-5R are decoded and shown on the Heltec.</p></li>
+<li><div><h3>Transmit</h3><span class="st on">Works</span></div><p>Test packets were decoded by a separate receiver running gqrx.</p></li>
+<li><div><h3>Position beacon</h3><span class="st on">Works</span></div><p>A GPS position went out over the air, through a local digipeater and onto aprs.fi.</p></li>
+</ul>
+
+<h3 class="mt">The interface circuits</h3>
+<p class="sp">Three small circuits sit between a cut-up headset cable and the board.</p>
+<div class="circ">
+<div class="tabs" role="tablist" aria-label="Circuit"><button type="button" role="tab" id="t0" aria-controls="c0">Receive</button><button type="button" role="tab" id="t1" aria-controls="c1">Transmit</button><button type="button" role="tab" id="t2" aria-controls="c2">PTT</button></div>
+<figure id="c0"><div class="sheet"><img src="docs/images/receive.svg" width="860" height="380" alt="Receive circuit from the radio's speaker contact to GPIO6"></div><figcaption>Speaker audio, held near 0.55 V so the Heltec can measure both halves of the wave.</figcaption></figure>
+<figure id="c1"><div class="sheet"><img src="docs/images/transmit.svg" width="860" height="310" alt="Transmit circuit from GPIO2 to the radio's mic contact"></div><figcaption>The Heltec's fast pulses, smoothed into audio and cut down to microphone level.</figcaption></figure>
+<figure id="c2"><div class="sheet"><img src="docs/images/ptt.svg" width="860" height="300" alt="PTT circuit with an NPN transistor driven by GPIO5"></div><figcaption>One transistor stands in for the push-to-talk button.</figcaption></figure>
+</div>
+
+<div class="two mt">
+<div><h3>Parts</h3><div class="scroll sp"><table><tbody>
+<tr><td class="n">1</td><td>Baofeng UV-5R, or a radio with the same two-pin jack</td></tr><tr><td class="n">1</td><td>Heltec WiFi LoRa 32 V3</td></tr><tr><td class="n">1</td><td>Two-pin headset cable to cut up</td></tr><tr><td class="n">6</td><td>1k resistors</td></tr><tr><td class="n">6</td><td>10k resistors</td></tr><tr><td class="n">2</td><td>1 µF capacitors, ceramic or film</td></tr><tr><td class="n">1</td><td>47 nF capacitor</td></tr><tr><td class="n">1</td><td>2N3904 transistor</td></tr><tr><td class="n">1</td><td>NEO-6M GPS module, optional</td></tr></tbody></table></div></div>
+<div><h3>Build and flash</h3><p class="sp">Install <a href="https://platformio.org/">PlatformIO</a>, unplug the headset from the radio, then run:</p>
+<pre>git clone https://github.com/edgecollective/diy-aprs
+cd diy-aprs/firmware
+pio run -e heltec-v3 -t upload</pre>
+<p class="sp">The <a href="docs/build-guide.html">build guide</a> covers the cable, radio settings, tests to run before you transmit, and troubleshooting.</p>
+<p><b>You need an amateur radio licence to transmit.</b> Anyone can build it and listen.</p></div>
+</div>
+</section>
+
+<section id="lora">
+<h2>The LoRa add-on: APRS in, mesh out</h2>
+<p class="lead sp">The Heltec already carries a LoRa radio that the APRS station doesn't use. <a href="https://github.com/meshcore-dev/MeshCore">MeshCore</a> is open mesh software for radios like this one. With both on one board, packets heard on 2 m can appear in a MeshCore channel on phones that have no APRS gear at all.</p>
+<div class="dia"><svg viewBox="0 0 1100 250" role="img" aria-label="APRS stations reach the UV-5R over 2 metres. The Heltec sends what it hears over LoRa to a mesh repeater, and on to two phones with LoRa nodes.">
+<circle class="bx a" cx="50" cy="60" r="20"/><circle class="bx a" cx="28" cy="132" r="20"/><circle class="bx a" cx="66" cy="196" r="20"/><text class="s" x="4" y="242">APRS stations</text>
+<path class="ln a" d="M72 66L214 112M50 131H212M86 188L214 146"/><path class="hd a" d="M224 115l-12 1 3-9zM222 131l-11-5v10zM224 143l-9 8-3-9z"/>
+<rect class="bx a" x="224" y="84" width="160" height="92" rx="8"/><text class="h" x="304" y="125" text-anchor="middle">UV-5R</text><text class="s" x="304" y="149" text-anchor="middle">hears 2 m</text>
+<path class="ln a" d="M384 130H456"/><path class="hd a" d="M466 130l-11-5v10z"/>
+<rect class="bx" x="466" y="84" width="180" height="92" rx="8"/><text class="h" x="556" y="125" text-anchor="middle">Heltec V3</text><text class="s" x="556" y="149" text-anchor="middle">decodes, then repackages</text>
+<path class="ln l" d="M646 130H760"/><path class="hd l" d="M770 130l-11-5v10z"/><text class="s" x="706" y="118" text-anchor="middle">LoRa</text>
+<rect class="bx l" x="770" y="100" width="124" height="60" rx="8"/><text class="h" x="832" y="136" text-anchor="middle">Repeater</text>
+<path class="ln l" d="M894 118L962 74M894 142L962 186"/><path class="hd l" d="M971 68l-7 10-5-8zM971 192l-12-2 5-8z"/>
+<rect class="bx l" x="972" y="24" width="127" height="80" rx="8"/><text class="h" x="1035" y="60" text-anchor="middle">Phone</text><text class="s" x="1035" y="82" text-anchor="middle">+ LoRa node</text>
+<rect class="bx l" x="972" y="156" width="127" height="80" rx="8"/><text class="h" x="1035" y="192" text-anchor="middle">Phone</text><text class="s" x="1035" y="214" text-anchor="middle">+ LoRa node</text>
+</svg></div>
+<div class="tr"><div class="ta"><p>Heard on 2 m</p><code>N0CALL-9&gt;APRS,N0DIGI*,WIDE2-1:&gt;At the ridge trail, 3 hikers, all well</code></div><svg viewBox="0 0 40 20" aria-hidden="true"><path class="ln" d="M0 10H30"/><path class="hd" d="M40 10l-12-6v12z"/></svg><div class="tl"><p>Posted to the mesh channel</p><code>APRS: N0CALL-9 via N0DIGI At the ridge trail, 3 hikers, all well</code></div></div>
+<ul class="rows">
+<li><div><h3>MeshCore inside the APRS firmware</h3><span class="st half">Builds, not yet run on a board</span></div><p>The two fit together with about a third of the program storage to spare. LoRa transmitting is switched off until receiving has been tested with both running. This work isn't in the public repository yet.</p></li>
+<li><div><h3>Position, repeats and rate limits</h3><span class="st">Next to write</span></div><p>Messages should carry the distance and direction to the sender. A packet repeated by three digipeaters should be posted once. A busy APRS channel shouldn't flood a slow mesh.</p></li>
+<li><div><h3>One direction, on purpose</h3></div><p>The mesh is open to people without a licence, but transmitting on 2 m is not. Nothing goes from the mesh to APRS by itself. A <a href="#gateway">reviewed way back</a> is one of the ideas below.</p></li>
+</ul>
+</section>
+
+<section id="ideas">
+<h2>What it could become</h2>
+<p class="lead sp">The board also has Wi-Fi and Bluetooth, so a phone can be its screen and keyboard. Some of this comes with the firmware we started from. The rest is a sketch.</p>
+<div class="two c mt">
+<div>
+<h3>A phone as the front panel, over Wi-Fi</h3><span class="st half">Basics in the firmware, not tested here</span>
+<p class="sp">The Heltec makes its own Wi-Fi network and serves web pages. There is already a dashboard, a list of stations heard and an APRS message page. No app or internet connection is needed.</p>
+<p>We'd like to add one page made for a phone in the field:</p>
+<ul><li>a simple plot of who is where, relative to you</li><li>APRS and mesh messages in one list, coloured by where they came from</li><li>a beacon button, and the audio meter for setup</li><li>a log to download when you get home</li></ul>
+</div>
+<figure><div class="phone" role="img" aria-label="Concept of a phone page showing a plot of nearby stations, two stations heard, and a mesh note waiting for the operator to review">
+<h4>Nearby <span>GPS fix</span></h4>
+<svg viewBox="0 0 280 150"><g class="ln" style="stroke:var(--line);stroke-width:1.2"><circle cx="140" cy="75" r="28"/><circle cx="140" cy="75" r="62"/><path d="M140 0V150M0 75H280"/></g><circle cx="140" cy="75" r="5" style="fill:var(--ink)"/><g class="hd a"><circle cx="182" cy="33" r="6"/><circle cx="31" cy="75" r="6"/></g><rect class="hd l" x="152" y="108" width="11" height="11"/><text x="193" y="37" style="font-size:12px">N0CALL-9</text><text x="14" y="98" style="font-size:12px">N0DIGI</text><text x="169" y="119" style="font-size:12px">Trail team</text></svg>
+<div class="hr"><b style="color:var(--aprs)">N0CALL-9</b><span>4.2 km NE</span></div><div class="hr"><b style="color:var(--aprs)">N0DIGI</b><span>7.8 km W</span></div>
+<div class="ask"><b>Trail team, by mesh</b><p>Running an hour late. Can you tell the net?</p><div><i>Review</i><i>Dismiss</i></div></div></div>
+<figcaption style="margin-inline:auto;max-width:330px">Concept only. Blue came from APRS, magenta from the mesh.</figcaption></figure>
+</div>
+
+<ul class="rows mt">
+<li><div><h3>Bluetooth to an APRS app</h3><span class="st half">In the firmware, not tested here</span></div><div><p>The firmware can offer packets over Bluetooth LE, so a phone could use the station as its modem, with an app drawing the maps and handling messages. Some apps look for a specific Bluetooth service, so this may need a small change.</p></div></li>
+<li><div><h3>A second phone, on the mesh</h3><span class="st">Idea</span></div><div><p>A companion carries a phone and a pocket MeshCore node, and sees the APRS traffic you choose to share. The operator uses one phone on Wi-Fi. Everyone else can be a hill away, linked by LoRa.</p></div></li>
+<li id="gateway"><div><h3>A gateway with a person in the loop</h3><span class="st">Idea</span></div><div><p>A note from the mesh waits on the operator's phone. The licensed operator reads it, decides whether it belongs on the air, and sends it under their own callsign. Nothing is sent without that step. Rules for passing on other people's messages vary by country.</p></div></li>
+<li><div><h3>A gateway that chooses</h3><span class="st">Idea</span></div><div><p>Forward only what the group needs: stations within 20 km, weather reports, bulletins, or a short list of callsigns. Send a summary every ten minutes instead of every packet.</p></div></li>
+<li><div><h3>Ears on a hill</h3><span class="st">Idea</span></div><div><p>Leave a receive-only station where 2 m reception is good, with a battery and a solar panel. It listens to APRS for the whole valley and feeds the mesh below.</p></div></li>
+<li><div><h3>Sensors and field classes</h3><span class="st">Idea</span></div><div><p>LoRa sensor nodes report water level or temperature. The board puts them on the same phone page as the positions of everyone out collecting samples.</p></div></li>
+</ul>
+</section>
+
+<section id="standalone">
+<h2>A standalone APRS and mesh communicator</h2>
+<p class="lead sp">Take the idea all the way and the handheld, the laptop and the phone all disappear: one device with an APRS radio, a MeshCore radio, a real keyboard and a screen big enough for both conversations.</p>
+<div class="two mt">
+<figure><svg viewBox="0 0 540 600" style="width:100%;height:auto;display:block" role="img" aria-label="Concept drawing of a handheld with a long 2 metre antenna, a short LoRa antenna, a large screen with APRS and mesh columns, and a keyboard">
+<rect x="70" y="6" width="13" height="128" rx="6" style="fill:var(--aprs)"/><rect x="328" y="66" width="13" height="68" rx="6" style="fill:var(--lora)"/><rect class="case" x="62" y="118" width="29" height="24"/><rect class="case" x="320" y="118" width="29" height="24"/>
+<rect class="case" x="24" y="140" width="370" height="450" rx="26"/>
+<rect class="scr" x="46" y="164" width="326" height="218" rx="6"/>
+<text x="60" y="190" class="h" style="fill:var(--aprs)">APRS</text><text x="222" y="190" class="h" style="fill:var(--lora)">Mesh</text><path d="M209 174V340" class="ln" style="stroke:var(--line)"/>
+<text x="60" y="220">N0CALL-9</text><text x="60" y="238" class="s">At the ridge trail</text><text x="60" y="270">N0DIGI</text><text x="60" y="288" class="s">7.8 km W</text><text x="60" y="318">N0CALL-7</text><text x="60" y="336" class="s">Wind 12 km/h</text>
+<text x="222" y="220">Trail team</text><text x="222" y="238" class="s">An hour late</text><text x="222" y="270">Base camp</text><text x="222" y="288" class="s">Copy, thanks</text>
+<path d="M46 348H372" class="ln" style="stroke:var(--line)"/><text x="60" y="370" class="s">To Trail team: see you at the ford_</text>
+<rect class="key" x="48.0" y="404" width="27" height="26" rx="5"/><text class="kt" x="61.5" y="422">1</text><rect class="key" x="80.6" y="404" width="27" height="26" rx="5"/><text class="kt" x="94.1" y="422">2</text><rect class="key" x="113.2" y="404" width="27" height="26" rx="5"/><text class="kt" x="126.7" y="422">3</text><rect class="key" x="145.8" y="404" width="27" height="26" rx="5"/><text class="kt" x="159.3" y="422">4</text><rect class="key" x="178.4" y="404" width="27" height="26" rx="5"/><text class="kt" x="191.9" y="422">5</text><rect class="key" x="211.0" y="404" width="27" height="26" rx="5"/><text class="kt" x="224.5" y="422">6</text><rect class="key" x="243.6" y="404" width="27" height="26" rx="5"/><text class="kt" x="257.1" y="422">7</text><rect class="key" x="276.2" y="404" width="27" height="26" rx="5"/><text class="kt" x="289.7" y="422">8</text><rect class="key" x="308.8" y="404" width="27" height="26" rx="5"/><text class="kt" x="322.3" y="422">9</text><rect class="key" x="341.4" y="404" width="27" height="26" rx="5"/><text class="kt" x="354.9" y="422">0</text><rect class="key" x="48.0" y="437" width="27" height="26" rx="5"/><text class="kt" x="61.5" y="455">Q</text><rect class="key" x="80.6" y="437" width="27" height="26" rx="5"/><text class="kt" x="94.1" y="455">W</text><rect class="key" x="113.2" y="437" width="27" height="26" rx="5"/><text class="kt" x="126.7" y="455">E</text><rect class="key" x="145.8" y="437" width="27" height="26" rx="5"/><text class="kt" x="159.3" y="455">R</text><rect class="key" x="178.4" y="437" width="27" height="26" rx="5"/><text class="kt" x="191.9" y="455">T</text><rect class="key" x="211.0" y="437" width="27" height="26" rx="5"/><text class="kt" x="224.5" y="455">Y</text><rect class="key" x="243.6" y="437" width="27" height="26" rx="5"/><text class="kt" x="257.1" y="455">U</text><rect class="key" x="276.2" y="437" width="27" height="26" rx="5"/><text class="kt" x="289.7" y="455">I</text><rect class="key" x="308.8" y="437" width="27" height="26" rx="5"/><text class="kt" x="322.3" y="455">O</text><rect class="key" x="341.4" y="437" width="27" height="26" rx="5"/><text class="kt" x="354.9" y="455">P</text><rect class="key" x="48.0" y="470" width="27" height="26" rx="5"/><text class="kt" x="61.5" y="488">A</text><rect class="key" x="80.6" y="470" width="27" height="26" rx="5"/><text class="kt" x="94.1" y="488">S</text><rect class="key" x="113.2" y="470" width="27" height="26" rx="5"/><text class="kt" x="126.7" y="488">D</text><rect class="key" x="145.8" y="470" width="27" height="26" rx="5"/><text class="kt" x="159.3" y="488">F</text><rect class="key" x="178.4" y="470" width="27" height="26" rx="5"/><text class="kt" x="191.9" y="488">G</text><rect class="key" x="211.0" y="470" width="27" height="26" rx="5"/><text class="kt" x="224.5" y="488">H</text><rect class="key" x="243.6" y="470" width="27" height="26" rx="5"/><text class="kt" x="257.1" y="488">J</text><rect class="key" x="276.2" y="470" width="27" height="26" rx="5"/><text class="kt" x="289.7" y="488">K</text><rect class="key" x="308.8" y="470" width="27" height="26" rx="5"/><text class="kt" x="322.3" y="488">L</text><rect class="key" x="341.4" y="470" width="27" height="26" rx="5"/><text class="kt" x="354.9" y="488">⏎</text><rect class="key" x="48.0" y="503" width="27" height="26" rx="5"/><text class="kt" x="61.5" y="521">Z</text><rect class="key" x="80.6" y="503" width="27" height="26" rx="5"/><text class="kt" x="94.1" y="521">X</text><rect class="key" x="113.2" y="503" width="27" height="26" rx="5"/><text class="kt" x="126.7" y="521">C</text><rect class="key" x="145.8" y="503" width="27" height="26" rx="5"/><text class="kt" x="159.3" y="521">V</text><rect class="key" x="178.4" y="503" width="27" height="26" rx="5"/><text class="kt" x="191.9" y="521">B</text><rect class="key" x="211.0" y="503" width="27" height="26" rx="5"/><text class="kt" x="224.5" y="521">N</text><rect class="key" x="243.6" y="503" width="27" height="26" rx="5"/><text class="kt" x="257.1" y="521">M</text><rect class="key" x="276.2" y="503" width="27" height="26" rx="5"/><text class="kt" x="289.7" y="521">,</text><rect class="key" x="308.8" y="503" width="27" height="26" rx="5"/><text class="kt" x="322.3" y="521">.</text><rect class="key" x="341.4" y="503" width="27" height="26" rx="5"/><text class="kt" x="354.9" y="521">⌫</text><rect class="key" x="146" y="536" width="125" height="24" rx="5"/>
+<g class="ln" style="stroke-width:1.2"><path d="M83 30H412M341 90H412M372 270H412M372 470H412"/></g>
+<text x="420" y="27">2 m antenna</text><text x="420" y="44" class="s">APRS radio</text><text x="420" y="87">915 MHz</text><text x="420" y="104" class="s">MeshCore radio</text><text x="420" y="267">Larger screen</text><text x="420" y="284" class="s">readable in sun</text><text x="420" y="467">I²C keyboard</text><text x="420" y="484" class="s">two signal wires</text>
+</svg><figcaption>Concept only. Nothing like this has been built here yet.</figcaption></figure>
+<div>
+<h3>A way to get there in stages</h3>
+<ol class="steps sp">
+<li><h3>Add a keyboard</h3><p>Keep the UV-5R and the Heltec. Add a small I²C keyboard such as M5Stack's CardKB, which needs only two signal wires, and write messages without a phone.</p></li>
+<li><h3>Add a larger screen</h3><p>E-paper is easy to read outdoors and uses little power, but updates slowly. A colour LCD is quicker and uses more. Either gives room for two inboxes and a plot of positions.</p></li>
+<li><h3>Replace the handheld</h3><p>Swap the UV-5R for a VHF module such as the SA868, about 1 W. The firmware we started from already supports it. That removes the headset cable and most of the audio wiring.</p></li>
+<li><h3>Put it in one case</h3><p>One battery, one GPS, two antennas and one board that ties it together.</p></li>
+</ol></div>
+</div>
+<h3 class="mt">Problems to solve</h3>
+<div class="scroll sp"><table><thead><tr><th>Problem</th><th>Where we'd start</th></tr></thead><tbody>
+<tr><th scope="row">Two radios in one box</th><td>A 1 W transmitter centimetres away can deafen the LoRa receiver. Pause LoRa while APRS is sending, and keep the antennas apart.</td></tr>
+<tr><th scope="row">A clean 2 m signal</th><td>Small VHF modules can emit unwanted harmonics. Add a low-pass filter and measure the result before going on the air.</td></tr>
+<tr><th scope="row">Enough pins</th><td>Audio, PTT, GPS, LoRa, a screen and a keyboard fill a Heltec V3 quickly. An ESP32-S3 board with more pins may suit better.</td></tr>
+<tr><th scope="row">Battery life</th><td>Listening on two radios all day is the main cost, more than sending. Measure it early, because it decides the size of the case.</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="rules">
+<h2>Before you transmit</h2>
+<div class="two sp">
+<div><h3 style="color:var(--aprs)">On 2 m</h3><p class="sp">You need an amateur licence, and your callsign goes out with every packet. Beacons are public and can stay on websites. In the US, amateur stations <a href="https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-B/section-97.113">may not encrypt messages to hide their meaning</a>, so private mesh messages must stay on the mesh.</p><p>The APRS frequency here, 144.390 MHz, is for North America. Check yours if you're elsewhere.</p></div>
+<div><h3 style="color:var(--lora)">On LoRa</h3><p class="sp">People generally use LoRa meshes without a licence, but the radio still has to follow local limits. In the US, <a href="https://hackaday.com/2026/09/17/fcc-ism-rules-may-shatter-lora-mesh-communities/">Hackaday reported in September 2026</a> that common narrow mesh settings, including MeshCore's 62.5 kHz, may not meet FCC rules. We haven't settled on the settings this project will use.</p></div>
+</div>
+</section>
+</main>
+
+<footer><div class="wrap"><p>APRS firmware based on <a href="https://github.com/nakhonthai/ESP32APRS_Audio">ESP32APRS_Audio</a> by nakhonthai. Mesh software from <a href="https://github.com/meshcore-dev/MeshCore">MeshCore</a>. This project is open source under the GPLv3.</p><p><a href="https://github.com/edgecollective/diy-aprs">Source on GitHub</a></p></div></footer>
+<script>
+(function(){var t=[].slice.call(document.querySelectorAll('.tabs button')),f=t.map(function(b){return document.getElementById(b.getAttribute('aria-controls'))});
+document.documentElement.classList.add('js');
+function show(n,focus){t.forEach(function(b,i){var on=i===n;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;f[i].hidden=!on;f[i].setAttribute('role','tabpanel');f[i].setAttribute('aria-labelledby',b.id)});if(focus)t[n].focus()}
+t.forEach(function(b,i){b.onclick=function(){show(i)};b.onkeydown=function(e){var d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){e.preventDefault();show((i+d+t.length)%t.length,true)}}});show(0)})();
+</script>
+</body>
+</html>
