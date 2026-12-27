@@ -5311,7 +5311,27 @@ extern int offset; // audio input bias, mV
 extern volatile int rxMeterMin, rxMeterMax;
 extern volatile uint32_t rxMeterSamples;
 
-// Live receive audio level, shown in place of the GPS page
+#include "rx_text.h"
+
+// The last packet received by radio. Written by the receive task, read by the
+// display, so every access is inside the lock.
+static portMUX_TYPE rxLastMux = portMUX_INITIALIZER_UNLOCKED;
+static char rxLastPacket[300];
+static uint32_t rxLastNumber = 0;
+static unsigned long rxLastTime = 0;
+
+static void rxRemember(const char *tnc2)
+{
+    size_t n = strnlen(tnc2, sizeof(rxLastPacket) - 1);
+    portENTER_CRITICAL(&rxLastMux);
+    memcpy(rxLastPacket, tnc2, n);
+    rxLastPacket[n] = 0;
+    rxLastNumber++;
+    rxLastTime = millis();
+    portEXIT_CRITICAL(&rxLastMux);
+}
+
+// Live receive audio level and the last packet, in place of the GPS page
 static void rxMeterDisp()
 {
     static unsigned long last = 0;
@@ -5325,24 +5345,53 @@ static void rxMeterDisp()
     last = now;
     lastSamples = n;
     int swing = hi > lo ? hi - lo : 0;
-    const char *verdict = rate == 0 ? "NO SAMPLES" : offset < 300 || offset > 800 ? "CHECK WIRING" : swing < 60 ? "TOO QUIET" : (lo < 30 || hi > 930) ? "TOO LOUD" : "LEVEL OK";
+    const char *verdict = rate == 0 ? "NO ADC" : offset < 300 || offset > 800 ? "WIRING" : swing < 60 ? "QUIET" : (lo < 30 || hi > 930) ? "LOUD" : "OK";
 
+    static char packet[sizeof(rxLastPacket)];
+    portENTER_CRITICAL(&rxLastMux);
+    memcpy(packet, rxLastPacket, sizeof(packet));
+    uint32_t number = rxLastNumber;
+    unsigned long received = rxLastTime;
+    portEXIT_CRITICAL(&rxLastMux);
+
+    // 21 characters by 8 rows: level, bar, sender and age, route, 4 rows of text
     display.clearDisplay();
     display.setFont();
     display.setTextColor(WHITE);
     display.setTextSize(1);
     display.setCursor(0, 0);
-    display.printf("RX AUDIO  %lu/s", (unsigned long)rate);
-    display.setCursor(0, 12);
-    display.printf("Bias  %d mV", offset);
-    display.setCursor(0, 22);
-    display.printf("Swing %d mV p-p", swing);
-    display.drawRect(0, 33, 128, 9, WHITE);
-    display.fillRect(0, 33, constrain(swing * 128 / 1000, 0, 128), 9, WHITE);
-    display.setCursor(0, 46);
-    display.print(verdict);
-    display.setCursor(0, 56);
-    display.printf("Decoded %lu GPS:%s", (unsigned long)status.rxCount, gpsHasFix() ? "FIX" : gps.passedChecksum() ? "WAIT" : "NONE");
+    display.printf("%-6s%4dmV", verdict, strcmp(verdict, "WIRING") ? swing : offset);
+    const char *fix = gpsHasFix() ? "G:FIX" : gps.passedChecksum() ? "G:WAIT" : "G:NONE";
+    display.setCursor(128 - 6 * strlen(fix), 0);
+    display.print(fix);
+    display.fillRect(0, 9, constrain(swing * 128 / 1000, 1, 128), 3, WHITE);
+
+    RxText rx;
+    if (number == 0)
+    {
+        display.setCursor(0, 32);
+        display.print("No packets yet");
+    }
+    else if (rxExtract(packet, &rx))
+    {
+        char age[8], right[24];
+        rxAge(age, sizeof(age), (millis() - received) / 1000);
+        snprintf(right, sizeof(right), "#%lu %s", (unsigned long)number, age);
+        display.setCursor(0, 14);
+        display.print(rx.from);
+        display.setCursor(128 - 6 * strlen(right), 14);
+        display.print(right);
+        display.setCursor(0, 23);
+        if (rx.via[0])
+            display.printf("via %s", rx.via);
+        else
+            display.print("direct");
+        for (size_t row = 0; row < 4 && strlen(rx.text) > row * 21; row++)
+        {
+            display.setCursor(0, 32 + row * 8);
+            display.printf("%.21s", rx.text + row * 21);
+        }
+    }
     display.display();
 #ifdef RX_METER_SERIAL
     Serial0.printf("RXMETER rate=%lu bias=%d lo=%d hi=%d rms=%d decoded=%lu %s\n", (unsigned long)rate, offset, lo, hi, mVrms, (unsigned long)status.rxCount, verdict);
@@ -5378,7 +5427,8 @@ static void sendTestPacket()
     static unsigned number = 0;
     uint8_t frame[120];
     number++;
-    // Use the GPS position if there is a recent fix, otherwise the fixed one
+    // Use the GPS position, or the last one it gave since power-up if the fix is
+    // lost. The fixed position is only for when there has been no fix at all.
     char gpsPosition[24];
 #ifdef TEST_TX_POSITION
     const char *position = sizeof(TEST_TX_POSITION) > 1 ? TEST_TX_POSITION : NULL;
@@ -5387,11 +5437,12 @@ static void sendTestPacket()
     const char *position = NULL;
     const char *source = "NONE";
 #endif
-    if (gpsHasFix())
+    if (gps.location.isValid())
     {
+        bool recent = gpsHasFix();
         formatAprsPosition(gpsPosition, sizeof(gpsPosition), gps.location.lat(), gps.location.lng(), '>');
         position = gpsPosition;
-        source = "GPS";
+        source = recent ? "GPS" : "LAST";
     }
     testTxSource = source;
     uint16_t len = buildTestPacket(frame, TEST_TX_CALL, position, number);
@@ -5626,6 +5677,14 @@ void loop()
     // Popup Display
     if (config.oled_enable == true)
     {
+#ifdef HELTEC_V3
+        // The first page already shows the packet, so skip the popup there
+        while (curTab == 0 && dispBuffer.getCount() > 0)
+        {
+            char skipped[300];
+            dispBuffer.pop(&skipped);
+        }
+#endif
         if (dispBuffer.getCount() > 0)
         {
             if (millis() > timeHalfSec)
@@ -7464,6 +7523,9 @@ void taskAPRS(void *pvParameters)
                         log_d("Publish MQTT Topic: %s Payload: %s", config.mqtt_topic, tnc2.c_str());
                         clientMQTT.publish(config.mqtt_topic, tnc2.c_str());
                     }
+#endif
+#ifdef HELTEC_V3
+                    rxRemember(tnc2.c_str());
 #endif
                     // SerialBT.println(tnc2);
                     // uint16_t type = pkgType((char *)incomingPacket.info);

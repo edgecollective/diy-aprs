@@ -21,6 +21,12 @@ static inline void testPacketAddress(uint8_t *out, const char *call, uint8_t ssi
     out[6] = (uint8_t)(0x60 | (ssid << 1) | (last ? 1 : 0));
 }
 
+#ifndef TEST_TX_TEXT
+#define TEST_TX_TEXT "Heltec TNC test"
+#endif
+// APRS allows 43 characters after a position; leave 7 for the packet number
+static_assert(sizeof(TEST_TX_TEXT) <= 37, "TEST_TX_TEXT is limited to 36 characters");
+
 // Writes an APRS position such as 4200.00N/07100.00W> (20 bytes with the null)
 static inline void formatAprsPosition(char *out, size_t size, double lat, double lng, char symbol)
 {
@@ -48,6 +54,6 @@ static inline uint16_t buildTestPacket(uint8_t *buf, const char *call, const cha
     }
     buf[h] = 0x03;     // UI frame
     buf[h + 1] = 0xF0; // no layer 3
-    int n = snprintf((char *)buf + h + 2, 80, "%s%sHeltec TNC test %u", position ? "!" : ">", position ? position : "", number);
+    int n = snprintf((char *)buf + h + 2, 80, "%s%s" TEST_TX_TEXT " %u", position ? "!" : ">", position ? position : "", number);
     return (uint16_t)(h + 2 + n);
 }

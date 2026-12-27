@@ -23,13 +23,74 @@ dummy load, off the APRS frequency.
 
 | Heltec pin | Use |
 |---|---|
-| GPIO6 | Receive audio in, biased to about 0.55 V |
+| GPIO6 | Receive audio in |
 | GPIO2 | Transmit audio out |
-| GPIO5 | PTT, high to transmit, through an NPN transistor |
+| GPIO5 | PTT, high to transmit |
+| GPIO7 | GPS data in, optional |
 | GPIO4 | Test trigger, test build only |
-| GPIO7 | GPS data in, 9600 baud, optional |
+| 3V3, GND | Receive bias, and ground shared with the headset cable |
 
-Connect these through the circuits in the build guide, not directly to the radio.
+Do not connect the radio straight to these pins. Use the circuits below. The
+[build guide](docs/build-guide.html) adds radio settings, step-by-step tests and
+troubleshooting.
+
+### Headset cable
+
+![Contacts on the 3.5 mm and 2.5 mm plugs](docs/images/plugs.svg)
+
+| Plug contact | Signal | Should beep at, on the headset's button board |
+|---|---|---|
+| 2.5 mm sleeve | Ground | One side of the PTT button |
+| 2.5 mm tip | Speaker | One earpiece wire |
+| 3.5 mm ring | Mic | One mic pad |
+| 3.5 mm sleeve | PTT | The other side of the PTT button |
+
+This is the usual Baofeng pinout, but clone headsets vary. Check yours with a
+meter, unplugged from the radio. Remove the headset's own microphone, or it will
+add room noise to your packets.
+
+### Receive audio
+
+![Receive circuit](docs/images/receive.svg)
+
+- The series 10k and the capacitor pass the speaker audio and block DC.
+- The 10k to 3V3 and two 1k to ground hold GPIO6 at about 0.55 V, so the audio
+  can swing up and down around it. Measure this before plugging in the radio.
+- Start with the volume very low. GPIO6 must never go above 3.3 V.
+
+Set squelch to 0, then turn the volume up until the Heltec's screen says `OK`
+and the hiss reads about 200 to 500 mV.
+
+### Transmit audio
+
+![Transmit audio circuit](docs/images/transmit.svg)
+
+- GPIO2 sends fast pulses. The first 1k and the 47nF capacitor smooth them into
+  audio.
+- The other resistors cut it to roughly 10 mV peak to peak, which suits the mic
+  input. The last 1k sets the level: use two in series for about twice as loud,
+  or two in parallel for about half.
+
+### PTT
+
+![PTT circuit](docs/images/ptt.svg)
+
+- The transistor acts as the PTT button, joining PTT to ground.
+- The 10k keeps it off while the Heltec starts up.
+- The drawing shows a 2N3904. Other NPN transistors work, but check the pin
+  order.
+
+### GPS (optional)
+
+| GPS | Heltec |
+|---|---|
+| VCC | 3V3, if the module accepts 3.3 V |
+| GND | GND |
+| TX | GPIO7 |
+| RX | Not connected |
+
+Tested with a NEO-6M at its default 9600 baud. The top right of the screen shows
+`G:NONE`, `G:WAIT` or `G:FIX`.
 
 ## Build and flash
 
@@ -52,7 +113,9 @@ is none, add `APRS_POSITION=4200.00N/07100.00W-` with your own coordinates in
 degrees and minutes. With neither, it sends a plain status message.
 
 **The test build transmits** when you hold PRG for 2 seconds or touch GPIO4 to
-GND. Position beacons are public and are repeated by digipeaters. Go back to the normal build when you finish testing.
+GND. Position beacons are public and are repeated by digipeaters. If the GPS
+loses its fix, the last known position is sent, however old. Go back to the
+normal build when you finish testing.
 
 The Heltec starts a Wi-Fi network named `ESP32APRS_Audio`, password
 `aprsthnetwork`. Its settings page is at http://192.168.4.1 (login `admin` /
@@ -72,7 +135,8 @@ from commit `9a41b72`, modified in December 2026:
 
 - added a Heltec V3 board, its pins and screen detection
 - made the audio input channel configurable
-- added a receive audio level page and an optional test transmit feature
+- added a screen page with the receive audio level and the last packet, and an
+  optional test transmit feature
 - added GPS input on GPIO7 and a test position beacon
 - fixed PRG button handling, and kept the screen always on
 - fixed a file name that broke builds on Linux
