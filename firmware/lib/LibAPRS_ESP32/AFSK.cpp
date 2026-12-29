@@ -841,6 +841,9 @@ bool getReceive()
   return ret;
 }
 
+// True from setPtt(true) until PTT is released. Watched by the PTT guard in main.cpp.
+volatile bool pttCommanded = false;
+
 /**
  * @brief Controls PTT output
  * @param state False - PTT off, true - PTT on
@@ -854,6 +857,7 @@ void setPtt(bool state)
     digitalWrite(MIC_CTL_SEL_PIN, HIGH);
     #endif
     setTransmit(true);
+    pttCommanded = true;
     #if defined(CONFIG_IDF_TARGET_ESP32S3)
     if((_ptt_pin > 25) && (_ptt_pin < 38))
       _ptt_pin = 5; // GPIO25-37 are flash only on ESP32S3
@@ -887,11 +891,20 @@ void setPtt(bool state)
       pinMode(_ptt_pin, OUTPUT_OPEN_DRAIN);
       digitalWrite(_ptt_pin, HIGH);
     }
+    pttCommanded = false;
     LED_Status2(0, 0, 0);
     #ifdef TTGO_TWR
     digitalWrite(MIC_CTL_SEL_PIN, LOW);
     #endif
   }
+}
+
+// Releases PTT without waiting for taskAPRS, which normally does it
+void pttForceOff()
+{
+  setTransmit(false);
+  digitalWrite(_ptt_pin, _ptt_active ? LOW : HIGH);
+  pttCommanded = false;
 }
 
 uint8_t modem_config = 0;
@@ -1245,7 +1258,11 @@ static void sigmadelta_init(void)
 #elif defined(CONFIG_IDF_TARGET_ESP32C3)
       .sigmadelta_gpio = GPIO_NUM_1, // GPIO1 is used for ESP32C3
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
+#ifdef HELTEC_PCB_PINS
+      .sigmadelta_gpio = GPIO_NUM_48, // Heltec circuit board
+#else
       .sigmadelta_gpio = GPIO_NUM_2, // GPIO2 is used for ESP32S3
+#endif
 #else
       .sigmadelta_gpio = GPIO_NUM_26,
 #endif

@@ -183,6 +183,16 @@ void Ax25TransmitBuffer(void);
 void Ax25TransmitCheck(void);
 
 /**
+ * @brief Longest time the current transmission should need, plus 5 sec
+ */
+uint32_t Ax25TxLimitMs(void);
+
+/**
+ * @brief Stop transmitting now and drop everything that is queued
+ */
+void Ax25AbortTransmit(void);
+
+/**
  * @brief Initialize AX25 module
  */
 void Ax25Init(uint8_t fx25Mode);

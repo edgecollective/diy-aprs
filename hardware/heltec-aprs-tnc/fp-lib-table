@@ -1,0 +1,5 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "diy-aprs") (type "KiCad") (uri "${KIPRJMOD}/lib/diy-aprs.pretty") (options "") (descr "Project footprints"))
+	(lib (name "Heltec_LoRa32") (type "KiCad") (uri "${KIPRJMOD}/lib/Heltec_LoRa32.pretty") (options "") (descr "Heltec WiFi LoRa 32 V3"))
+)

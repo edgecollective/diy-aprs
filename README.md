@@ -15,8 +15,12 @@ dummy load, off the APRS frequency.
 
 | Folder | Contents |
 |---|---|
-| `docs/build-guide.html` | Wiring diagrams, tests and troubleshooting. Download it and open it in a browser |
+| [Build guide](https://edgecollective.io/diy-aprs/docs/build-guide.html) | Wiring diagrams, tests and troubleshooting, from `docs/` |
+| [Debugging page](https://edgecollective.io/diy-aprs/docs/debug.html) | Screen messages, voltages to check, and fixes |
+| [Revised pins guide](https://edgecollective.io/diy-aprs/docs/heltec_v3_revised_pins.html) | The build guide for the circuit board's pins, partly tested |
 | `firmware/` | ESP32APRS_Audio, modified for the Heltec V3 |
+| [`hardware/`](hardware/) | KiCad schematic of the interface circuit |
+| `flash/flash.sh` | Flashes saved firmware without an internet connection |
 | `tools/send_test_packet.py` | Sends one test packet over USB (needs `pyserial`) |
 
 ## Wiring
@@ -31,7 +35,7 @@ dummy load, off the APRS frequency.
 | 3V3, GND | Receive bias, and ground shared with the headset cable |
 
 Do not connect the radio straight to these pins. Use the circuits below. The
-[build guide](docs/build-guide.html) adds radio settings, step-by-step tests and
+[build guide](https://edgecollective.io/diy-aprs/docs/build-guide.html) adds radio settings, step-by-step tests and
 troubleshooting.
 
 ### Headset cable
@@ -112,14 +116,85 @@ It sends your GPS position if there is a fix. To send a fixed position when ther
 is none, add `APRS_POSITION=4200.00N/07100.00W-` with your own coordinates in
 degrees and minutes. With neither, it sends a plain status message.
 
-**The test build transmits** when you hold PRG for 2 seconds or touch GPIO4 to
-GND. Position beacons are public and are repeated by digipeaters. If the GPS
+**The test build transmits** when you hold PRG until the screen says
+`LET GO TO SEND`, then release it, or when you hold GPIO4 to GND for half a
+second. Position beacons are public and are repeated by digipeaters. If the GPS
 loses its fix, the last known position is sent, however old. Go back to the
 normal build when you finish testing.
+
+Choose the build that matches your wiring:
+
+| Build | PTT | Audio out | GPS in | Test transmit |
+|---|---|---|---|---|
+| `heltec-v3` | GPIO5 | GPIO2 | GPIO7 | No |
+| `heltec-v3-test` | GPIO5 | GPIO2 | GPIO7 | Yes |
+| `heltec-v3-pcb` | GPIO47 | GPIO48 | GPIO39 | No |
+| `heltec-v3-pcb-test` | GPIO47 | GPIO48 | GPIO39 | Yes |
+
+The first two match the wiring above. The `pcb` builds are for the
+[circuit board](hardware/), and are only partly tested.
 
 The Heltec starts a Wi-Fi network named `ESP32APRS_Audio`, password
 `aprsthnetwork`. Its settings page is at http://192.168.4.1 (login `admin` /
 `admin`). These are the upstream project's public defaults, so change them.
+
+## Flash without internet
+
+`flash/flash.sh` puts a saved copy of the firmware on the Heltec. It needs
+neither PlatformIO nor a connection, so it suits a field laptop. It runs on
+Linux.
+
+### Set it up once, while online
+
+1. Build the firmware as above.
+2. Download `esptool` for your computer from
+   [Espressif's releases](https://github.com/espressif/esptool/releases), and put
+   the `esptool` file in `flash/tool/`.
+3. From the top folder of this repository, save a copy of the build:
+
+```
+mkdir -p flash/aprs-tnc
+cp firmware/.pio/build/heltec-v3/{bootloader,partitions,firmware}.bin flash/aprs-tnc/
+cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin flash/aprs-tnc/
+(cd flash/aprs-tnc && sha256sum *.bin > SHA256SUMS)
+```
+
+Repeat step 3 whenever you build a version you want to keep. To save the test
+build, copy from `heltec-v3-test` instead. Git ignores these folders, because a
+test build contains your callsign and any position you set.
+
+### Flash
+
+1. Unplug the headset from the radio.
+2. Plug in the Heltec by USB.
+3. Run `flash/flash.sh`, then type `y`.
+
+This replaces whatever firmware is on the board.
+
+| Command | Use |
+|---|---|
+| `flash/flash.sh --list` | Show the saved firmware |
+| `flash/flash.sh NAME` | Flash the firmware in `flash/NAME` |
+| `flash/flash.sh --erase` | Wipe the board first, including saved settings. Try this if it acts oddly after running other firmware |
+| `flash/flash.sh --port /dev/ttyUSB1` | Choose the board when several are connected |
+
+Close anything else that uses the board's USB port first, such as a serial
+monitor, or Reticulum's `rnsd` if the board is set up as an RNode. The script
+checks for this before it writes anything.
+
+If it can't connect, hold PRG, tap RST, release PRG, and run it again.
+
+## Known problem: the radio can stay keyed
+
+In testing, the radio sometimes kept transmitting after a packet until its own
+time-out ended it, about 15 seconds later. In the hang we logged, the Heltec had
+released PTT on time, so the likely cause is the radio's signal getting into the
+breadboard wiring. Set the radio's time-out (menu 9, TOT) to its shortest, and
+test off the APRS frequency. The [debugging page](https://edgecollective.io/diy-aprs/docs/debug.html#stuck) has fixes
+to try. They haven't been tested yet.
+
+The firmware also has a safety cutoff for PTT, but it can't release a radio that
+is being held on by the wiring.
 
 ## Status
 
@@ -138,6 +213,8 @@ from commit `9a41b72`, modified in December 2026:
 - added a screen page with the receive audio level and the last packet, and an
   optional test transmit feature
 - added GPS input on GPIO7 and a test position beacon
+- added alternative pins for a circuit board
+- added a PTT safety cutoff and, in the test builds, a PTT log over USB
 - fixed PRG button handling, and kept the screen always on
 - fixed a file name that broke builds on Linux
 - left out the upstream `doc/` and `image/` folders and editor settings

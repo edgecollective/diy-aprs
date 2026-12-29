@@ -1104,6 +1104,29 @@ void Ax25TransmitCheck(void)
 	 }
 }
 
+uint32_t Ax25TxLimitMs(void)
+{
+	// The tail only moves when a transmission ends, so this counts everything in it
+	uint32_t bytes = (txBufferHead + FRAME_BUFFER_SIZE - txBufferTail) % FRAME_BUFFER_SIZE;
+	return 5000 + Ax25Config.txDelayLength + (uint32_t)(bytes * 10000.f / ModemGetBaudrate());
+}
+
+extern void DAC_TimerEnable(bool sts);
+void Ax25AbortTransmit(void)
+{
+	DAC_TimerEnable(false); // the timer interrupt uses everything below
+	txStage = TX_STAGE_IDLE;
+	txFrameTail = txFrameHead;
+	txFrameBufferFull = false;
+	txBufferTail = txBufferHead;
+	txByteIdx = 0;
+	txTailElapsed = 0;
+	txCrc = 0xFFFF;
+	txBitstuff = 0;
+	txByte = 0;
+	txInitStage = TX_INIT_OFF;
+}
+
 void Ax25Init(uint8_t fx25Mode)
 {
 	txCrc = 0xFFFF;

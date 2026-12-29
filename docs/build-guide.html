@@ -61,7 +61,7 @@ APRS_CALL=YOURCALL pio run -e heltec-v3-test -t upload</pre><button type="button
 <p>Some versions differ, such as the P2N2222A, which is reversed. Check the datasheet for your exact marking.</p>
 <h3>Test PTT</h3>
 <p>Start with the headset unplugged from the radio and the Heltec on USB power.</p>
-<ol><li>GPIO5 to GND should measure about 0 V.</li><li>Touch GPIO4 to GND. About 2 seconds later, GPIO5 should rise to about 3.3 V for roughly a second, then return to 0 V.</li><li>Attach the dummy load, set low power, turn on the radio and plug in the headset. It should stay in receive. If it transmits, unplug the headset and check the transistor's pin order.</li><li>Press RST on the Heltec. The radio should stay in receive.</li><li>Touch GPIO4 to GND with your hands off PTT. The radio should key, send and stop by itself.</li></ol>
+<ol><li>GPIO5 to GND should measure about 0 V.</li><li>Hold GPIO4 to GND for half a second. About 2 seconds later, GPIO5 should rise to about 3.3 V for roughly a second, then return to 0 V.</li><li>Attach the dummy load, set low power, turn on the radio and plug in the headset. It should stay in receive. If it transmits, unplug the headset and check the transistor's pin order.</li><li>Press RST on the Heltec. The radio should stay in receive.</li><li>Touch GPIO4 to GND with your hands off PTT. The radio should key, send and stop by itself.</li></ol>
 <ul class="checks"><li><label><input type="checkbox" id="c9"><span>Radio on low power, with a dummy load attached</span></label></li><li><label><input type="checkbox" id="c10"><span>Radio does not transmit while the Heltec starts or resets</span></label></li><li><label><input type="checkbox" id="c11"><span>Trimpot started at minimum, then raised until tones are clear but not distorted</span></label></li><li><label><input type="checkbox" id="c12"><span>A second receiver decodes the test packet</span></label></li></ul>
 
 <h2 id="txtest">Test transmit first</h2>
@@ -74,7 +74,7 @@ APRS_CALL=YOURCALL pio run -e heltec-v3-test -t upload</pre><button type="button
 <p><b>No transistor yet?</b> Press Enter after answering <code>y</code>, then hold the headset's PTT button straight away. The packet starts about 3 seconds later. Release the button when the tones stop.</p>
 <p>Listen on the second receiver. To check that the packet decodes, feed that receiver's audio into Direwolf on the laptop.</p>
 <h3>Send from the Heltec, without a laptop</h3>
-<ol><li>Power the Heltec from a USB power bank. The screen stays on.</li><li>Touch <b>GPIO4 to GND</b> briefly with a short wire. Or hold <b>PRG</b> for 2 seconds, then let go.</li><li>When the screen says <b>HOLD PTT NOW</b>, hold the headset's PTT button.</li><li>Release PTT when the screen says <b>RELEASE PTT</b>.</li></ol>
+<ol><li>Power the Heltec from a USB power bank. The screen stays on.</li><li>Hold <b>GPIO4 to GND</b> for half a second with a short wire. Or hold <b>PRG</b> until the screen says <b>LET GO TO SEND</b>, then let go.</li><li>When the screen says <b>WAIT</b>, hold the headset's PTT button.</li><li>Release PTT when the screen says <b>SENT</b>.</li></ol>
 <p>Each packet is numbered, so you can match what you sent with what was received. The count restarts when the board does.</p>
 <p class="note warn"><b>Touching GPIO4 to GND, or holding PRG for 2 seconds, always sends a packet with the test build.</b> When testing is done, flash the normal build, which has no test triggers: <code>pio run -e heltec-v3 -t upload</code>. With the PTT transistor fitted, it will key the radio too.</p>
 
@@ -94,6 +94,7 @@ APRS_CALL=YOURCALL APRS_POSITION=4200.00N/07100.00W- pio run -e heltec-v3-test -
 <p class="note warn"><b>Position beacons are public and are repeated over a wide area.</b> Sites such as aprs.fi keep a history of them. Leave a few minutes between tests.</p>
 
 <h2 id="trouble">Troubleshooting</h2>
+<p>For screen messages, voltage checks, and a radio that stays keyed after a packet, see the <a href="debug.html">debugging page</a>.</p>
 <div class="scroll"><table><tr><th>Problem</th><th>Try</th></tr><tr><td>No serial port</td><td>Use a USB cable that carries data, not a charge-only one</td></tr><tr><td>Screen stays dark</td><td>Press RST and watch for the start-up logo. The Wi-Fi page may still work</td></tr><tr><td>Audio but no packets</td><td>Try lower volume first, then check squelch is 0 and battery save is off</td></tr><tr><td>Packets sound fine but nobody decodes them</td><td>Turn the trimpot down; too much audio is a common cause</td></tr><tr><td>Stuck transmitting</td><td>Unplug the cable. Check the transistor pin order and the 10k resistor, then try a ferrite and more distance from the antenna</td></tr></table></div>
 
 <h2 id="parts">Parts</h2>

@@ -4,3 +4,12 @@ output.map
 *.elf
 __pycache__/
 .platformio-core/
+
+# Firmware and esptool copied in for offline flashing. May hold your callsign
+flash/*/
+
+# KiCad per-user files
+*.kicad_prl
+*-backups/
+fp-info-cache
+~*.lck

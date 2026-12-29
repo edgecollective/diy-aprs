@@ -184,6 +184,18 @@ ModbusMaster modbus;
 #include <Adafruit_NeoPixel.h>
 Adafruit_NeoPixel *strip = NULL;
 
+// Heltec wiring. The circuit board uses pins that are free on both the V3 and
+// the V4, where GPIO2, 5 and 7 control the LoRa amplifier. Audio in is GPIO6 on
+// both. Audio out is set in AFSK.cpp: GPIO48 on the board, otherwise GPIO2.
+#ifdef HELTEC_PCB_PINS
+#define HELTEC_PTT_PIN 47
+#define HELTEC_GPS_PIN 39
+#undef STRIP_PIN // no colour LED: GPIO48 is the transmit audio
+#else
+#define HELTEC_PTT_PIN 5
+#define HELTEC_GPS_PIN 7
+#endif
+
 #ifdef STRIP_PIN
 #define LED_TX -1
 #define LED_RX -1
@@ -196,8 +208,13 @@ void IRAM_ATTR LED_Status(uint8_t r, uint8_t g, uint8_t b)
     // portEXIT_CRITICAL_ISR(&ledMux);
 }
 #else
+#ifdef HELTEC_V3
+#define LED_TX -1
+#define LED_RX -1
+#else
 #define LED_TX 4
 #define LED_RX 2
+#endif
 void LED_Status(uint8_t r, uint8_t g, uint8_t b)
 {
     // portENTER_CRITICAL_ISR(&ledMux);          // ISR start
@@ -1707,7 +1724,7 @@ void defaultConfig()
     config.rf_sql_gpio = -1;
     config.rf_pd_gpio = -1;
     config.rf_pwr_gpio = -1;
-    config.rf_ptt_gpio = 5;
+    config.rf_ptt_gpio = HELTEC_PTT_PIN;
     config.rf_sql_active = 0;
     config.rf_pd_active = 1;
     config.rf_pwr_active = 1;
@@ -3521,6 +3538,9 @@ void bluetooth_init()
 #define WDT_TIMEOUT 10
 
 bool AFSKInitAct = false;
+#ifdef HELTEC_V3
+static void taskPttGuard(void *);
+#endif
 void setup()
 {
     // byte *ptr;
@@ -3608,12 +3628,17 @@ void setup()
 
 #ifdef HELTEC_V3
     config.oled_timeout = 0; // Keep the screen on, whatever timeout is saved
-    // GPS (optional): its TX goes to GPIO7, 9600 baud. Nothing is sent to it.
+#ifdef HELTEC_PCB_PINS
+    // Settings saved by firmware for the older wiring would key the wrong pin
+    config.rf_ptt_gpio = HELTEC_PTT_PIN;
+    config.rf_ptt_active = 1;
+#endif
+    // GPS (optional): its TX goes to HELTEC_GPS_PIN, 9600 baud. Nothing is sent to it.
     config.gnss_enable = true;
     config.gnss_channel = 2;
     config.uart1_enable = true;
     config.uart1_baudrate = 9600;
-    config.uart1_rx_gpio = 7;
+    config.uart1_rx_gpio = HELTEC_GPS_PIN;
     config.uart1_tx_gpio = -1;
 #endif
 #ifdef TEST_TX_PIN
@@ -3972,6 +3997,9 @@ void setup()
     psramMutex = xSemaphoreCreateMutex();
 
     log_d("Start Task");
+#ifdef HELTEC_V3
+    xTaskCreatePinnedToCore(taskPttGuard, "taskPttGuard", 3072, NULL, 3, NULL, 0);
+#endif
 #ifdef __XTENSA__
     // if (config.wifi_mode != 0)
     //{
@@ -4068,6 +4096,7 @@ void setup()
             &taskGPSHandle, /* Task handle. */
             0);             /* Core where the task should run */
     }
+
 
     if (config.ext_tnc_enable)
     {
@@ -5293,10 +5322,79 @@ void msgBox(String msg)
     display.drawRect(x1 - 5, y1 - 4, x + 10, 24, WHITE);
     display.drawLine(x1 - 3, y1 + 21, x1 + (x + 10) - 4, y1 + 21, WHITE);
     display.drawLine(x1 + (x + 10) - 4, y1 - 2, x1 + (x + 10) - 4, y1 + 21, WHITE);
+    display.setFont();
+    display.setTextColor(WHITE);
+    display.setTextSize(1);
     display.setCursor(x1, y1 + 5);
     display.print(msg);
     display.display();
 #endif
+}
+#endif
+
+#ifdef HELTEC_V3
+// taskAPRS releases PTT after each transmission. This separate task makes sure of
+// it: it releases PTT 30 ms after the packet ends, and stops any transmission that
+// runs 5 sec longer than it should.
+extern volatile bool pttCommanded, hw_afsk_dac_isr;
+extern void pttForceOff();
+#ifdef TEST_TX_CALL
+#define PTT_LOG(...) Serial0.printf(__VA_ARGS__)
+#else
+#define PTT_LOG(...)
+#endif
+
+static void taskPttGuard(void *)
+{
+    bool wasOn = false, reported = false;
+    unsigned long onAt = 0, endAt = 0, wrongSince = 0;
+    for (;;)
+    {
+        vTaskDelay(10 / portTICK_PERIOD_MS);
+        unsigned long now = millis();
+        bool on = pttCommanded;
+        if (on && !wasOn)
+        {
+            onAt = now;
+            endAt = 0;
+            PTT_LOG("PTT on\n");
+        }
+        if (on && hw_afsk_dac_isr)
+        {
+            endAt = 0;
+            if (now - onAt > Ax25TxLimitMs())
+            {
+                Ax25AbortTransmit();
+                pttForceOff();
+                PTT_LOG("PTT CUTOFF, still sending after %lu ms\n", now - onAt);
+            }
+        }
+        else if (on)
+        {
+            if (endAt == 0)
+                endAt = now;
+            else if (now - endAt >= 30)
+            {
+                pttForceOff();
+                PTT_LOG("PTT released by the guard, %lu ms after the packet\n", now - endAt);
+            }
+        }
+        if (!on && wasOn)
+            PTT_LOG("PTT off after %lu ms\n", now - onAt);
+        wasOn = on;
+
+        // The pin should read what it is being driven to
+        if (digitalRead(config.rf_ptt_gpio) == ((pttCommanded == (bool)config.rf_ptt_active) ? HIGH : LOW))
+        {
+            wrongSince = now;
+            reported = false;
+        }
+        else if (!reported && now - wrongSince >= 50)
+        {
+            reported = true;
+            PTT_LOG("PTT PIN WRONG, should be %s\n", pttCommanded ? "on" : "off");
+        }
+    }
 }
 #endif
 
@@ -5403,6 +5501,10 @@ static void rxMeterDisp()
 #include "test_packet.h"
 
 static const char *testTxSource = "";
+static unsigned long testTxEnded = 0;
+// True while the modem is sending. Used instead of getTransmit(), which also reads
+// the PTT pin, because the radio's own signal can make that pin read wrongly.
+extern volatile bool hw_afsk_dac_isr;
 
 static void testTxScreen(const char *line1, const char *line2, unsigned number)
 {
@@ -5413,15 +5515,15 @@ static void testTxScreen(const char *line1, const char *line2, unsigned number)
     display.setCursor(0, 0);
     display.printf("%s %u POS:%s", TEST_TX_CALL, number, testTxSource);
     display.setTextSize(2);
-    display.setCursor(0, 20);
+    display.setCursor(0, 22);
     display.print(line1);
-    display.setCursor(0, 42);
+    display.setTextSize(1);
+    display.setCursor(0, 50);
     display.print(line2);
     display.display();
-    display.setTextSize(1);
 }
 
-// Sends one test packet. The prompts are for keying the radio by hand.
+// Sends one test packet, keying the radio through the PTT pin
 static void sendTestPacket()
 {
     static unsigned number = 0;
@@ -5449,32 +5551,43 @@ static void sendTestPacket()
     Serial0.printf("Test packet %u: position %s %s\n", number, source, position ? position : "");
 
     i2c_busy = true;
-    testTxScreen("HOLD PTT", "NOW", number);
+    testTxScreen("WAIT...", "Checking the channel", number);
     Ax25TxDelay(500); // the UV-5R is slow to key up
     bool sent = Ax25WriteTxFrame(frame, len) != NULL;
 
     // The modem waits about 2 sec for a clear channel before it starts
     unsigned long start = millis();
-    while (sent && !getTransmit() && millis() - start < 20000)
+    bool busy = false;
+    while (sent && !hw_afsk_dac_isr && millis() - start < 20000)
+    {
         delay(5);
-    if (sent && getTransmit())
+        if (!busy && millis() - start > 2300)
+        {
+            busy = true;
+            testTxScreen("WAIT...", "Channel is busy", number);
+            Serial0.printf("Test packet %u: channel is busy, waiting\n", number);
+        }
+    }
+    if (sent && hw_afsk_dac_isr)
     {
         Serial0.printf("Test packet %u: sending, %lu ms after trigger\n", number, millis() - start);
-        testTxScreen("KEEP PTT", "SENDING", number);
+        testTxScreen("SENDING", "Radio is keyed", number);
         start = millis();
-        while (getTransmit() && millis() - start < 10000)
+        while (hw_afsk_dac_isr && millis() - start < 10000)
             delay(5);
-        testTxScreen("RELEASE", "PTT", number);
+        testTxScreen("SENT", "Packet finished", number);
         Serial0.printf("Test packet %u: done, took %lu ms\n", number, millis() - start);
     }
     else
     {
-        testTxScreen("NOT SENT", "RELEASE", number);
-        Serial0.printf("Test packet %u: not sent\n", number);
+        const char *reason = sent ? "Never started" : "Queue full";
+        testTxScreen("NOT SENT", reason, number);
+        Serial0.printf("Test packet %u: not sent, %s, %lu ms after trigger\n", number, reason, millis() - start);
     }
     delay(2500);
     Ax25TxDelay(config.preamble * 100);
     i2c_busy = false;
+    testTxEnded = millis();
 }
 #endif
 
@@ -5530,22 +5643,33 @@ void loop()
     // }
     #ifdef OLED
 #ifdef TEST_TX_PIN
-    // Touch TEST_TX_PIN to GND to send one test packet. It must go high again
-    // before the next one, so a wire left on GND cannot send repeatedly.
-    static int trigLow = 0;
+    // Hold TEST_TX_PIN on GND for 0.3 sec to send one test packet. The radio's own
+    // signal can pull a loose wire low, so the pin is ignored for 5 sec after any
+    // test packet, and must then stay high for 1 sec before it can send again.
+    static unsigned long trigLowSince = 0, trigHighSince = 0;
     static bool trigArmed = false;
-    if (digitalRead(TEST_TX_PIN) == HIGH)
-    {
-        trigLow = 0;
-        trigArmed = true;
-    }
-    else if (trigArmed && ++trigLow >= 5) // about 50 ms
+    unsigned long trigNow = millis();
+    if (testTxEnded != 0 && trigNow - testTxEnded < 5000)
     {
         trigArmed = false;
-        trigLow = 0;
-        sendTestPacket();
-        showDisp = true;
-        timeSec = timeHalfSec = millis();
+        trigLowSince = trigHighSince = trigNow;
+    }
+    else if (digitalRead(TEST_TX_PIN) == HIGH)
+    {
+        trigLowSince = trigNow;
+        if (trigNow - trigHighSince >= 1000)
+            trigArmed = true;
+    }
+    else
+    {
+        trigHighSince = trigNow;
+        if (trigArmed && trigNow - trigLowSince >= 300)
+        {
+            trigArmed = false;
+            sendTestPacket();
+            showDisp = true;
+            timeSec = timeHalfSec = millis();
+        }
     }
 #endif
     // A press while the screen is asleep only wakes it
@@ -5563,6 +5687,10 @@ void loop()
     else if (digitalRead(BOOT_PIN) == LOW)
     {
         btn_count++;
+#ifdef TEST_TX_CALL
+        if (btn_count >= 50 && btn_count <= 200 && btn_count % 50 == 0)
+            msgBox("KEEP HOLDING...");
+#endif
         if (btn_count > 200) // Push BOOT >2sec
         {
             btn_count = 0;
@@ -8365,6 +8493,8 @@ void taskAPRSPoll(void *pvParameters)
 
 #ifdef STRIP_PIN
     AFSK_init(config.adc_gpio, config.dac_gpio, config.rf_ptt_gpio, config.rf_sql_gpio, config.rf_pwr_gpio, -1, -1, STRIP_PIN, config.rf_ptt_active, config.rf_sql_active, config.rf_pwr_active);
+#elif defined(HELTEC_V3)
+    AFSK_init(config.adc_gpio, config.dac_gpio, config.rf_ptt_gpio, config.rf_sql_gpio, config.rf_pwr_gpio, -1, -1, -1, config.rf_ptt_active, config.rf_sql_active, config.rf_pwr_active);
 #else
     AFSK_init(config.adc_gpio, config.dac_gpio, config.rf_ptt_gpio, config.rf_sql_gpio, config.rf_pwr_gpio, LED_TX_PIN, LED_RX_PIN, -1, config.rf_ptt_active, config.rf_sql_active, config.rf_pwr_active);
 #endif
